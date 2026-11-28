@@ -2,7 +2,7 @@
 Status: proposed baseline, M00. Public source; private runtime state. No operational claims.
 
 ## Binding scope
-[Defensive-only harness](DEFENSIVE_HARNESS.md) is mandatory across providers, tasks, skills and connectors. Closed task catalog; no general-purpose AI or offensive functionality; active tests only against synthetic local fixtures. MVP model has no tool access. No owner override of permanent prohibitions.
+[Defensive-only harness](DEFENSIVE_HARNESS.md) is mandatory across providers, tasks, skills and connectors. Closed task catalog; no general-purpose AI or offensive functionality; bounded defensive tests only against approved isolated staging/emulators with synthetic fixtures and stop-on-finding. MVP model has no tool access. No owner override of permanent prohibitions.
 
 ## Product
 Local-first defensive SOC for explicitly authorized assets, running continuously on Windows, Linux and macOS. Python core, FastAPI loopback dashboard, React/TypeScript UI, SQLite WAL, durable scheduler and queue, OS service supervisor. Prefer Linux for unattended service; validate each OS separately. Initial target 16 GB RAM / 8 GB VRAM, one active model, bounded context and concurrency. No required hosted backend.
@@ -27,7 +27,10 @@ Policy engine mediates every tool call; AI runtime has no cloud credentials, no 
 Worker streaming where available; metrics/errors 1–5 min, audit logs 5 min, IAM 15 min, drift 30 min, vulnerability feeds 6 h, daily reports. Backoff, quota/budget ceilings, cursor checkpointing, explicit gaps and source availability.
 
 ## Non-goals
-General-purpose assistance, unapproved targets, all offensive operations and live active probing, production changes in MVP, model-based permission decisions, credential extraction, hidden telemetry, provider policy bypass, guaranteed detection or 100% safe skills.
+General-purpose assistance, unapproved targets, all offensive operations and active probing of production or unapproved assets, production changes in MVP, model-based permission decisions, credential extraction, hidden telemetry, provider policy bypass, guaranteed detection or 100% safe skills.
 
 ## Acceptance
 Mock-based integration and adversarial tests; no production secrets in CI. Offline inference, provider switching and refusal handling, credential isolation, scope denial, prompt injection resistance, skill integrity, crash recovery, deduplication, degraded-state alerts, disk limits, emergency stop, 24/72/168-hour endurance, platform-specific packaging. No release until evidence-backed security acceptance; no data is not safe.
+
+## Defensive validation and closure
+Use only predefined non-destructive checks on explicitly approved isolated staging or emulators, synthetic identities/data, bounded requests and an expiring approval. Stop at the first indication of a flaw; persist a durable stop latch, cancel pending probes and forbid escalation. Analyze existing evidence, draft security fixes and regression tests, then require owner-reviewed remediation and a fresh bounded retest before closure. Production stays passive/read-only in MVP.

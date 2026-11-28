@@ -1,0 +1,171 @@
+name: Release
+
+# Publishes a GitHub Release with:
+#   - MaxSec-Setup-<version>.exe       Windows desktop app installer (per-user, no admin)
+#   - maxsec_agent-<version>-py3-none-any.whl + .tar.gz   CLI package for Linux/macOS (and Windows CLI use)
+#   - SHA256SUMS.txt
+#
+# Trigger either by pushing a tag `vX.Y.Z`, or manually (Actions > Release > Run workflow)
+# with the version; the manual run tags the current main commit.
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, without the leading v (must match the package versions)"
+        required: true
+        type: string
+
+# Read-only by default; only the final publish job may write (to create the release/tag).
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Check version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then v="$INPUT_VERSION"; else v="${REF_NAME#v}"; fi
+          if ! printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then echo "bad version: $v"; exit 1; fi
+          for f in maxsec-agent/pyproject.toml maxsec-desktop/pyproject.toml; do
+            grep -q "^version = \"$v\"$" "$f" || { echo "$f does not declare version $v"; exit 1; }
+          done
+          grep -q "__version__ = \"$v\"" maxsec-agent/src/maxsec/__init__.py || { echo "maxsec.__version__ != $v"; exit 1; }
+          grep -q "__version__ = \"$v\"" maxsec-desktop/src/maxsec_desktop/__init__.py || { echo "maxsec_desktop.__version__ != $v"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  cli:
+    name: CLI package (wheel + sdist)
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: maxsec-agent
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install build==1.2.2 pytest==8.3.4
+      - name: Test before packaging
+        run: |
+          python -m pip install -e .
+          python -m pytest -q
+          python harness/run_harness.py --out harness-out
+      - run: python -m build --outdir dist .
+      - name: Install the built wheel in a clean venv and run it
+        run: |
+          python -m venv /tmp/wheeltest
+          /tmp/wheeltest/bin/pip install dist/*.whl
+          /tmp/wheeltest/bin/maxsec --version
+          /tmp/wheeltest/bin/maxsec --state-dir /tmp/wheeltest-state doctor > /dev/null
+      - uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: cli-dist
+          path: maxsec-agent/dist/*
+          retention-days: 7
+
+  windows:
+    name: Windows installer
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: maxsec-desktop
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.12"
+      - name: Test desktop app
+        run: |
+          python -m pip install -e ..\maxsec-agent -e ".[dev]"
+          python -m pytest -q
+      - name: Install (non-editable, pinned build tool only)
+        run: python -m pip install --force-reinstall --no-deps ..\maxsec-agent . ; python -m pip install pyinstaller==6.11.1
+      - name: Build MaxSec.exe + installer (includes frozen-app smoke test)
+        run: ./packaging/windows/build.ps1 -SkipInstall
+      - name: Silent install, smoke test installed app, uninstall
+        run: |
+          $setup = Get-ChildItem dist\installer\MaxSec-Setup-*.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exit $($p.ExitCode)" }
+          $app = Join-Path $env:LOCALAPPDATA "Programs\MaxSec"
+          $out = Join-Path $env:RUNNER_TEMP "installed-smoke.json"
+          $st = Join-Path $env:RUNNER_TEMP "installed-state"
+          $r = Start-Process "$app\MaxSec.exe" -ArgumentList "--state-dir","`"$st`"","--smoke-test","`"$out`"" -Wait -PassThru
+          Get-Content $out
+          if ($r.ExitCode -ne 0) { throw "installed app smoke test failed" }
+          Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait | Out-Null
+      - uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: windows-installer
+          path: maxsec-desktop/dist/installer/*.exe
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: [version, cli, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the tag (manual runs) and the release with its assets
+    steps:
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Checksums
+        working-directory: assets
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          TARGET: ${{ github.sha }}
+        run: |
+          cat > notes.md <<EOF
+          ## MaxSec v${VERSION}
+
+          Local-first, read-only **defensive** security agent.
+
+          ### Windows: desktop app
+          Download **MaxSec-Setup-${VERSION}.exe**, run it (per-user install, no admin, no Python needed), then open **MaxSec** from the Start menu.
+          The installer is not code-signed yet: if SmartScreen appears, choose *More info → Run anyway*. Verify the file against \`SHA256SUMS.txt\`.
+
+          ### Linux / macOS: terminal (CLI)
+          Python 3.10+ is required:
+          \`\`\`bash
+          python3 -m pip install https://github.com/${GH_REPO}/releases/download/v${VERSION}/maxsec_agent-${VERSION}-py3-none-any.whl
+          maxsec doctor
+          \`\`\`
+          See the README for usage.
+          EOF
+          gh release create "v${VERSION}" assets/* --title "MaxSec v${VERSION}" --notes-file notes.md --target "$TARGET" --generate-notes

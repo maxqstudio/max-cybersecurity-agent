@@ -17,7 +17,8 @@ Local-first, provider-neutral defensive security operations agent for authorized
 - [Authentication design](docs/AUTH.md)
 - [Skill trust and sources](docs/SKILLS.md)
 - [Security policy](SECURITY.md)
+- [Mandatory defensive-only harness](docs/DEFENSIVE_HARNESS.md)
 
-No production credentials, real incident evidence, or private configuration belong in this public repository. All active testing requires explicit authorization. No provider restrictions may be bypassed.
+No production credentials, real incident evidence, or private configuration belong in this public repository. No offensive or general-purpose mode. Active testing is restricted to synthetic local fixtures; production monitoring is read-only. No provider restrictions may be bypassed.
 
 License: pending owner approval (Apache-2.0 proposed). Third-party components retain their own terms.

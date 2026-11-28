@@ -5,4 +5,4 @@ exposes. It never adds new capabilities: no free-form chat completion, no shell,
 model-selected targets. Linux and macOS keep using the `maxsec` terminal CLI.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"

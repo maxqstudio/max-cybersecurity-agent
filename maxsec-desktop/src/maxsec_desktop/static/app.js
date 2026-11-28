@@ -64,9 +64,15 @@
     x: "M6 6l12 12M18 6L6 18",
     search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4",
     alert: "M12 3l10 18H2zM12 10v4M12 17h.01",
+    menu: "M4 6h16M4 12h16M4 18h16",
+    sparkle: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z",
+    tune: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4",
+    key: "M14 10a4 4 0 1 0-3.9 4.9L12 17h2v2h2v2h4v-3l-6.1-6.1A4 4 0 0 0 14 10z",
   };
   function icon(name) {
     const s = document.createElementNS(NS, "svg");
+    // Explicit size: an <svg> without width/height stretches to its container (the v0.1.0 Settings bug).
+    s.setAttribute("width", "18"); s.setAttribute("height", "18"); s.setAttribute("aria-hidden", "true");
     s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor");
     s.setAttribute("stroke-width", "1.8"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round");
     const p = document.createElementNS(NS, "path"); p.setAttribute("d", ICONS[name] || ICONS.shield); s.append(p);
@@ -107,7 +113,9 @@
   const taskName = (task) => t("t_" + task);
 
   // ---------------------------------------------------------------- state + shell
-  const state = { view: pref("view", "chat"), status: null, targets: [], session: null, findingsFilter: { min: "info", resolved: false, q: "" } };
+  const state = { view: pref("view", "chat"), status: null, targets: [], session: null, findingsFilter: { min: "info", resolved: false, q: "" },
+    panel: pref("panel", window.innerWidth >= 1180 ? "1" : "0") === "1", navCollapsed: pref("nav", "0") === "1", ai: null };
+  const appEl = document.getElementById("app");
   const VIEWS = [
     ["chat", "chat"], ["dashboard", "dash"], ["findings", "bug"], ["tasks", "play"], ["monitor", "pulse"],
     ["reports", "file"], ["history", "clock"], ["audit", "list"], ["settings", "gear"],
@@ -118,9 +126,14 @@
     const nav = document.getElementById("nav");
     nav.replaceChildren(...VIEWS.map(([id, ic]) => {
       const open = state.status ? state.status.open_findings : 0;
-      return h("button", { class: state.view === id ? "active" : "", type: "button", onclick: () => go(id) },
-        icon(ic), t("nav_" + id), id === "findings" && open ? h("span", { class: "badge", text: open }) : null);
+      return h("button", { class: state.view === id ? "active" : "", type: "button", title: t("nav_" + id), onclick: () => go(id) },
+        icon(ic), h("span", { class: "label", text: t("nav_" + id) }), id === "findings" && open ? h("span", { class: "badge", text: open }) : null);
     }));
+    document.getElementById("new-chat").replaceChildren(icon("plus"), h("span", { text: t("new_chat") }));
+    document.getElementById("new-chat").title = t("new_chat");
+    document.getElementById("nav-toggle").replaceChildren(icon("menu"));
+    appEl.classList.toggle("nav-collapsed", state.navCollapsed);
+    appEl.classList.toggle("panel-open", state.panel);
     document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
     document.getElementById("lang-toggle").textContent = lang === "id" ? "EN" : "ID";
   }
@@ -144,6 +157,11 @@
     const job = document.getElementById("chip-job");
     if (s && s.running_job) { job.classList.remove("hidden"); job.className = "chip busy"; job.textContent = t("running", { task: taskName(s.running_job) }); }
     else job.classList.add("hidden");
+    const pill2 = document.getElementById("model-pill");
+    const ai = state.ai;
+    const label2 = !ai ? "…" : ai.provider === "none" ? t("ai_off_short") : (ai.model || ai.provider);
+    pill2.replaceChildren(icon("sparkle"), h("span", { class: "m", text: label2 }), icon("tune"));
+    pill2.title = t("run_settings");
     renderNav();
   }
 
@@ -215,6 +233,7 @@
           h("div", { text: t("d_fp") }), h("div", { class: "mono", text: f.fingerprint })),
         f.description ? h("div", { class: "block" }, h("h4", { text: t("d_desc") }), h("div", { text: f.description })) : null,
         f.remediation ? h("div", { class: "block" }, h("h4", { text: t("d_fix") }), h("div", { class: "callout", text: f.remediation })) : null,
+        aiButton(f.fingerprint),
         triage.length ? h("div", { class: "block" }, h("h4", { text: t("d_triage") }),
           ...triage.map((x) => h("div", { class: "callout warn" }, x.summary, h("div", { class: "muted small", text: `${x.provider} · ${ago(x.ts)}` })))) : null,
         f.evidence && Object.keys(f.evidence).length ? h("div", { class: "block" }, h("h4", { text: t("d_evidence") }),
@@ -235,7 +254,152 @@
     return h("div", { class: "msg" }, h("div", { class: "avatar agent" }, h("img", { src: "logo.svg", alt: "" })), h("div", { class: "bubble" }, ...content));
   }
   function meMsg(text) {
-    return h("div", { class: "msg me" }, h("div", { class: "avatar me", text: "Me" }), h("div", { class: "bubble" }, h("p", { text })));
+    return h("div", { class: "msg me" }, h("div", { class: "bubble" }, h("p", { text })));
+  }
+
+
+  // ---------------------------------------------------------------- safe mini-markdown (text nodes only)
+  function inline(text) {
+    const out = []; const rx = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*)/g; let last = 0; let mm;
+    while ((mm = rx.exec(text))) {
+      if (mm.index > last) out.push(document.createTextNode(text.slice(last, mm.index)));
+      const tok = mm[0];
+      if (tok.startsWith("**")) out.push(h("strong", { text: tok.slice(2, -2) }));
+      else if (tok.startsWith("`")) out.push(h("code", { text: tok.slice(1, -1) }));
+      else out.push(h("em", { text: tok.slice(1, -1) }));
+      last = mm.index + tok.length;
+    }
+    if (last < text.length) out.push(document.createTextNode(text.slice(last)));
+    return out;
+  }
+  function md(src) {
+    const root = h("div", { class: "md" });
+    // Small models sometimes emit HTML tags: map the harmless ones to markdown (still rendered as text).
+    const norm = String(src || "").replace(/<\/?(code|kbd)>/gi, "`").replace(/<\/?(b|strong)>/gi, "**").replace(/<br\s*\/?>/gi, "\n");
+    const lines = norm.replace(/\r/g, "").split("\n");
+    let list = null; let para = [];
+    const flush = () => { if (para.length) { root.append(h("p", null, inline(para.join(" ")))); para = []; } };
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^\s*```/.test(line)) {
+        flush(); list = null; const code = [];
+        for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i]);
+        root.append(h("pre", { class: "code" }, h("code", { text: code.join("\n") })));
+        continue;
+      }
+      const hd = line.match(/^\s{0,3}(#{1,4})\s+(.*)$/);
+      if (hd) { flush(); list = null; root.append(h(hd[1].length <= 2 ? "h3" : "h4", null, inline(hd[2]))); continue; }
+      const li = line.match(/^\s*(?:[-*•]|(\d+)[.)])\s+(.*)$/);
+      if (li) {
+        flush();
+        const tag = li[1] ? "ol" : "ul";
+        if (!list || list.tagName.toLowerCase() !== tag) { list = h(tag); root.append(list); }
+        list.append(h("li", null, inline(li[2])));
+        continue;
+      }
+      if (!line.trim()) { flush(); list = null; continue; }
+      if (list && /^\s{2,}\S/.test(line)) { list.lastChild.append(" ", ...inline(line.trim())); continue; }
+      list = null; para.push(line.trim());
+    }
+    flush();
+    return root;
+  }
+
+  // ---------------------------------------------------------------- agent tool steps
+  const TOOL_ICONS = { run_host_audit: "monitor", scan_folder: "folder", list_findings: "bug", get_finding: "bug", agent_status: "pulse",
+    create_report: "file", search_history: "search", list_targets: "folder", verify_audit_log: "shield" };
+  function argText(name, args) {
+    args = args || {};
+    if (name === "scan_folder") { const tg = state.targets.find((x) => x.id === args.target_id); return `${tg ? tg.name : args.target_id || ""} · ${args.kind || ""}`; }
+    return Object.entries(args).map(([k, v]) => `${k}: ${v}`).join(" · ");
+  }
+  function toolBody(name, r) {
+    if (!r) return null;
+    if (r.top_findings !== undefined) {
+      const s = r.summary || {};
+      return h("div", null, h("div", { class: "muted small", text: t("tool_found", { n: s.findings || 0 }) }), sevLegend(s.by_severity),
+        r.top_findings.length ? h("div", { style: "margin-top:8px" }, findingRows(r.top_findings)) : null);
+    }
+    if (name === "list_findings") return r.findings.length ? findingRows(r.findings) : h("div", { class: "muted small", text: t("tool_none") });
+    if (name === "get_finding") return h("div", null, h("div", null, sev(r.severity), " ", h("b", { text: r.title })),
+      h("button", { class: "ghost small", type: "button", style: "margin-top:6px", onclick: () => openFinding(r.fingerprint) }, t("open_details")));
+    if (name === "create_report") return h("div", { class: "mono small", text: r.path });
+    if (name === "agent_status") return sevLegend(r.by_severity);
+    return h("pre", { class: "code small" }, h("code", { text: JSON.stringify(r, null, 2).slice(0, 2500) }));
+  }
+  function toolStep(name, args) {
+    const status = h("span", { class: "tool-status run" });
+    const body = h("div", { class: "tool-body" });
+    const el = h("details", { class: "tool" },
+      h("summary", null, h("span", { class: "tool-ic" }, icon(TOOL_ICONS[name] || "sparkle")),
+        h("span", { class: "tool-name", text: t("tool_" + name) === "tool_" + name ? name : t("tool_" + name) }),
+        h("span", { class: "tool-args", text: argText(name, args) }), status),
+      body);
+    el.finish = (ev) => {
+      status.className = "tool-status " + (ev.ok ? "ok" : "bad");
+      status.textContent = ev.ok ? "" : t("tool_failed");
+      body.replaceChildren(ev.ok ? (toolBody(name, ev.result) || h("span")) : h("div", { class: "callout bad small", text: ev.error }));
+      if (ev.ok && (ev.result && (ev.result.top_findings || []).length)) el.open = true;
+    };
+    return el;
+  }
+
+  // ---------------------------------------------------------------- streaming agent turn
+  async function sendAgent(text, box) {
+    const answer = h("div", { class: "answer" });
+    const steps = h("div", { class: "steps" });
+    const thinking = h("div", { class: "thinking" }, h("span", { class: "spark" }, icon("sparkle")), h("span", { text: t("thinking") }));
+    const meta = h("div", { class: "meta" });
+    const msgEl = agentMsg(steps, thinking, answer, meta);
+    box.append(msgEl); scrollChat();
+    const ctl = new AbortController(); chat.abort = ctl;
+    const byId = {}; let buf = ""; let raw = ""; let renderQueued = false;
+    const paint = () => { renderQueued = false; answer.replaceChildren(md(raw)); answer.classList.add("streaming"); scrollChat(); };
+    const handle = (ev) => {
+      switch (ev.type) {
+        case "session": if (ev.session_id) { state.session = ev.session_id; setPref("session", ev.session_id); } break;
+        case "token": thinking.remove(); raw += ev.text; if (!renderQueued) { renderQueued = true; requestAnimationFrame(paint); } break;
+        case "retract": raw = ""; answer.replaceChildren(); break;
+        case "tool_call": {
+          if (raw.trim()) { steps.append(h("div", { class: "pre-tool" }, md(raw))); }
+          raw = ""; answer.replaceChildren();
+          const st2 = toolStep(ev.name, ev.args); byId[ev.id] = st2; steps.append(st2);
+          thinking.querySelector("span:last-child").textContent = t("working_on", { tool: t("tool_" + ev.name) });
+          msgEl.querySelector(".bubble").insertBefore(thinking, answer);
+          scrollChat(); break;
+        }
+        case "tool_result": if (byId[ev.id]) byId[ev.id].finish(ev); refreshStatus(); break;
+        case "notice": steps.append(h("div", { class: "callout warn small", text: t("no_tools") })); break;
+        case "refused": thinking.remove(); msgEl.replaceWith(refusal(t("r_refuse"), t("r_refuse_alt"))); break;
+        case "error": thinking.remove(); answer.append(h("div", { class: "callout bad small", text: ev.code === "stopped" ? t("stopped_banner") : t("err", { e: ev.message }) })); break;
+        case "final": raw = ev.text; paint(); answer.classList.remove("streaming");
+          meta.textContent = `${ev.model} · ${(ev.ms / 1000).toFixed(1)} s` + (ev.steps.length ? ` · ${t("n_tools", { n: ev.steps.length })}` : ""); break;
+        default: break;
+      }
+    };
+    try {
+      const r = await fetch("/api/agent/chat", { method: "POST", cache: "no-store", signal: ctl.signal,
+        headers: { "X-MaxSec-Token": token || "", "Content-Type": "application/json" }, body: JSON.stringify({ text, session_id: state.session }) });
+      if (r.status === 401) { document.getElementById("locked").classList.remove("hidden"); throw new Error("unauthorized"); }
+      if (r.status === 409) { msgEl.remove(); return false; } // AI switched off meanwhile: deterministic mode
+      if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || "HTTP " + r.status); }
+      const reader = r.body.getReader(); const dec = new TextDecoder();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+          if (line) { try { handle(JSON.parse(line)); } catch (_) { /* ignore a bad line */ } }
+        }
+      }
+    } catch (e) {
+      thinking.remove();
+      if (e.name === "AbortError") { answer.classList.remove("streaming"); meta.textContent = t("stopped_gen"); }
+      else answer.append(h("div", { class: "callout bad small", text: t("err", { e: e.message }) }));
+    } finally { chat.abort = null; thinking.remove(); answer.classList.remove("streaming"); }
+    return true;
   }
 
   function jobCard(job) {
@@ -305,7 +469,8 @@
         return agentMsg(h("p", null, sev(r.finding.severity), " ", h("b", { text: r.finding.title })),
           r.finding.description ? h("p", { text: r.finding.description }) : null,
           r.finding.remediation ? h("div", { class: "callout", text: r.finding.remediation }) : null,
-          h("button", { class: "ghost small", type: "button", style: "margin-top:8px", onclick: () => openFinding(r.finding.fingerprint) }, t("open_details")));
+          h("button", { class: "ghost small", type: "button", style: "margin-top:8px", onclick: () => openFinding(r.finding.fingerprint) }, t("open_details")),
+          aiButton(r.finding.fingerprint));
       case "report":
         return agentMsg(h("p", { text: t("r_report", { fmt: r.report.format.toUpperCase() }) }), h("div", { class: "inner mono", text: r.report.path }));
       case "stop":
@@ -334,13 +499,24 @@
 
   function scrollChat() { const box = document.getElementById("messages"); if (box) box.scrollTop = box.scrollHeight; }
 
+  function setBusy(b) {
+    chat.busy = b;
+    const btn = document.querySelector(".send-btn");
+    if (btn) { btn.replaceChildren(icon(b ? "stop" : "send")); btn.classList.toggle("busy", b); btn.title = b ? t("stop_gen") : t("send"); }
+  }
+  const aiOn = () => state.ai && state.ai.provider !== "none";
   async function send(text) {
     text = (text || "").trim();
     if (!text || chat.busy) return;
-    chat.busy = true;
     const box = document.getElementById("messages");
     box.querySelector(".welcome")?.remove();
+    document.getElementById("chat-chips")?.classList.add("hidden");
     box.append(meMsg(text));
+    if (aiOn()) {
+      setBusy(true);
+      try { if (await sendAgent(text, box)) { loadSessions(); refreshStatus(); return; } } finally { setBusy(false); }
+    }
+    chat.busy = true;
     const typing = agentMsg(h("div", { class: "typing" }, h("span"), h("span"), h("span")));
     box.append(typing); scrollChat();
     try {
@@ -356,23 +532,28 @@
 
   function welcome() {
     const card = (ic, label, cmd) => h("div", { class: "card", onclick: () => send(cmd) }, h("div", { class: "task-card" }, h("div", { class: "ic" }, icon(ic)), h("div", { class: "title", text: label })));
-    return h("div", { class: "welcome" }, h("img", { src: "logo.svg", alt: "" }), h("h2", { text: t("welcome_title") }), h("p", { class: "muted", text: t("welcome_body") }),
-      h("div", { class: "grid three" }, card("monitor", t("chip_host"), t("s_host")), card("folder", t("chip_scan"), t("s_scan")), card("bug", t("chip_findings"), t("s_findings"))));
+    const on = aiOn();
+    return h("div", { class: "welcome" }, h("img", { src: "logo.svg", alt: "" }), h("h2", { text: t("welcome_title") }),
+      h("p", { class: "muted", text: on ? t("welcome_body_ai") : t("welcome_body") }),
+      on ? null : h("div", { class: "connect-ai" }, icon("sparkle"), h("span", { text: t("connect_ai_hint") }),
+        h("button", { class: "primary small", type: "button", onclick: () => togglePanel(true) }, t("connect_ai"))),
+      h("div", { class: "grid two" },
+        card("monitor", t("chip_host"), on ? t("ask_host") : t("s_host")),
+        card("folder", t("chip_scan"), on ? t("ask_scan") : t("s_scan")),
+        card("bug", t("chip_findings"), on ? t("ask_findings") : t("s_findings")),
+        card("shield", t("chip_fix"), on ? t("ask_fix") : t("s_status"))));
   }
 
-  async function loadSessions(q) {
-    const list = document.getElementById("sessions");
-    if (!list) return;
+  async function loadSessions() {
+    const list = document.getElementById("recents");
     let sessions = [];
-    try {
-      if (q) {
-        const hits = await api("/api/history-search?q=" + encodeURIComponent(q));
-        const seen = new Set();
-        sessions = hits.filter((x) => !seen.has(x.session_id) && seen.add(x.session_id)).map((x) => ({ id: x.session_id, title: x.title, summary: x.snippet, updated_at: x.ts }));
-      } else sessions = (await api("/api/history")).sessions.filter((s) => s.channel === "desktop");
-    } catch (_) { /* ignore */ }
-    list.replaceChildren(...(sessions.length ? sessions.map((s) => h("button", { class: "sess" + (s.id === state.session ? " active" : ""), type: "button", onclick: () => openSession(s.id) },
-      h("div", { class: "t", text: s.title }), h("div", { class: "s", text: `${ago(s.updated_at)} · ${s.summary || ""}` }))) : [h("div", { class: "empty small", text: t("no_sessions") })]));
+    try { sessions = (await api("/api/history")).sessions.filter((x) => x.channel === "desktop" && x.message_count).slice(0, 15); } catch (_) { /* ignore */ }
+    list.replaceChildren(...(sessions.length ? sessions.map((x) => h("button", { class: x.id === state.session ? "active" : "", type: "button", title: x.summary || x.title, onclick: () => openSession(x.id) }, x.title))
+      : [h("div", { class: "muted small", style: "padding:4px 12px", text: t("no_sessions") })]));
+  }
+  async function newChat() {
+    try { const r = await api("/api/history/new", {}); state.session = r.session_id; setPref("session", r.session_id); } catch (_) { state.session = null; }
+    if (state.view !== "chat") go("chat"); else renderChat();
   }
 
   // Re-render a stored agent message from its structured data (history keeps no HTML).
@@ -383,6 +564,7 @@
     if (k === "unknown") return refusal(t("r_unknown"));
     if (k === "rejected") return refusal(t("r_rejected", { reason: (d.intent.params || {}).reason || "" }));
     if (k === "help") return renderReply({ intent: { kind: "help", params: {} }, targets: [true] });
+    if (msg.kind === "job_result" && d.via === "agent") return null; // shown inside the agent's tool step
     if (msg.kind === "job_result" && d.task) {
       const ok = d.state === "done";
       return agentMsg(h("p", null, st(d.state || "done"), " ", h("b", { text: ok ? t("r_job_done", { task: taskName(d.task) }) : t("r_job_failed", { task: taskName(d.task), error: "" }) }),
@@ -390,6 +572,16 @@
         d.summary ? sevLegend(d.summary.by_severity) : h("p", { class: "muted", text: msg.text }), meta);
     }
     if (d.task && d.job_id) return agentMsg(h("p", { text: t("r_queued", { task: taskName(d.task) }) }), meta);
+    if (msg.kind === "llm") {
+      const steps = (d.steps || []).map((x) => {
+        const el = toolStep(x.name, x.args); el.finish({ ok: x.ok, error: x.error, result: null });
+        el.querySelector(".tool-body").replaceChildren(h("div", { class: "muted small", text: x.ok ? t("tool_replay") : (x.error || "") }));
+        return el;
+      });
+      meta.textContent = `${ago(msg.ts)}${d.model ? " · " + d.model : ""}`;
+      return agentMsg(h("div", { class: "steps" }, steps), h("div", { class: "answer" }, md(msg.text)), meta);
+    }
+    if (msg.kind === "error") return refusal(msg.text);
     return agentMsg(h("p", { text: msg.text }), meta);
   }
 
@@ -402,37 +594,149 @@
       const d = await api("/api/history/" + id);
       for (const msg of d.messages) {
         if (msg.role === "operator") box.append(meMsg(msg.text));
-        else box.append(replayed(msg));
+        else { const el = replayed(msg); if (el) box.append(el); }
       }
       if (!d.messages.length) box.append(welcome());
+      else document.getElementById("chat-chips")?.classList.add("hidden");
     } catch (_) { state.session = null; box.append(welcome()); }
     loadSessions(); scrollChat();
   }
 
   function renderChat() {
-    const ta = h("textarea", { id: "composer", rows: "1", placeholder: t("placeholder"), maxlength: "500" });
-    ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); const v = ta.value; ta.value = ""; send(v); } });
-    ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = Math.min(160, ta.scrollHeight) + "px"; });
-    const search = h("input", { type: "search", placeholder: t("search_history") });
-    let timer = null;
-    search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => loadSessions(search.value.trim()), 250); });
-    const chipsDef = [["chip_host", "s_host"], ["chip_scan", "s_scan"], ["chip_findings", "s_findings"], ["chip_status", "s_status"], ["chip_report", "s_report"], ["chip_help", "s_help"]];
+    const ta = h("textarea", { id: "composer", rows: "1", placeholder: aiOn() ? t("placeholder_ai") : t("placeholder"), maxlength: aiOn() ? "2000" : "500" });
+    const submit = () => { const v = ta.value; ta.value = ""; ta.style.height = "auto"; send(v); };
+    ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); } });
+    ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = Math.min(180, ta.scrollHeight) + "px"; });
+    const chipsDef = aiOn() ? [["chip_host", "ask_host"], ["chip_findings", "ask_findings"], ["chip_fix", "ask_fix"], ["chip_report", "ask_report"]]
+      : [["chip_host", "s_host"], ["chip_scan", "s_scan"], ["chip_findings", "s_findings"], ["chip_status", "s_status"], ["chip_report", "s_report"], ["chip_help", "s_help"]];
     viewEl.replaceChildren(h("div", { class: "chat" },
-      h("div", { class: "chat-side" },
-        h("div", { class: "side-head" },
-          h("button", { class: "primary", type: "button", onclick: async () => { const r = await api("/api/history/new", {}); state.session = r.session_id; setPref("session", r.session_id); openSession(r.session_id); } }, icon("plus"), t("new_chat")),
-          search),
-        h("div", { class: "sessions", id: "sessions" })),
-      h("div", { class: "chat-main" },
-        state.status && state.status.emergency_stop ? h("div", { style: "padding:14px 28px 0" }, stoppedBanner()) : null,
-        h("div", { class: "messages", id: "messages" }),
-        h("div", { class: "composer" },
-          h("div", { class: "chips" }, chipsDef.map(([l, s]) => h("button", { type: "button", onclick: () => send(t(s)) }, t(l)))),
-          h("div", { class: "compose-row" }, ta, h("button", { class: "primary", type: "button", onclick: () => { const v = ta.value; ta.value = ""; send(v); } }, icon("send"), t("send"))),
-          h("div", { class: "compose-note" }, icon("lock"), t("compose_note"))))));
+      state.status && state.status.emergency_stop ? h("div", { style: "padding:0 24px" }, stoppedBanner()) : null,
+      h("div", { class: "messages", id: "messages" }),
+      h("div", { class: "composer" },
+        h("div", { class: "chips", id: "chat-chips" }, chipsDef.map(([l, x]) => h("button", { type: "button", onclick: () => send(t(x)) }, t(l)))),
+        h("div", { class: "prompt-box" }, ta, h("button", { class: "send-btn", type: "button", title: t("send"),
+          onclick: () => (chat.busy && chat.abort ? chat.abort.abort() : submit()) }, icon("send"))),
+        h("div", { class: "compose-note" }, icon("lock"),
+          h("span", { text: aiOn() ? t("compose_note_ai", { m: state.ai.model }) : t("compose_note") })))));
     state.session = state.session || pref("session", null);
     if (state.session) openSession(state.session); else { document.getElementById("messages").append(welcome()); loadSessions(); }
     setTimeout(() => ta.focus(), 50);
+  }
+
+  // ---------------------------------------------------------------- run settings panel (AI model)
+  async function loadAi() {
+    try { state.ai = await api("/api/ai"); } catch (_) { /* ignore */ }
+    renderChrome();
+  }
+  function togglePanel(open) {
+    state.panel = open === undefined ? !state.panel : open; setPref("panel", state.panel ? "1" : "0");
+    appEl.classList.toggle("panel-open", state.panel);
+    if (state.panel) renderRunPanel();
+  }
+  function sw(checked, onchange) {
+    const inp = h("input", { type: "checkbox" }); inp.checked = !!checked; inp.addEventListener("change", () => onchange(inp.checked));
+    return h("label", { class: "switch" }, inp, h("span"));
+  }
+  function renderRunPanel() {
+    const panel = document.getElementById("runpanel");
+    const ai = state.ai;
+    if (!ai) { panel.replaceChildren(h("div", { class: "rp-body", text: "…" })); return; }
+    const draft = { provider: ai.provider, endpoint: ai.endpoint, model: ai.model, timeout_seconds: ai.timeout_seconds, allow_cloud: ai.allow_cloud,
+      history: JSON.parse(JSON.stringify(ai.history)) };
+    const presetOf = () => {
+      if (draft.provider === "none") return "off";
+      const p = ai.presets.find((x) => x.provider === draft.provider && x.endpoint === draft.endpoint);
+      if (p) return p.id;
+      return draft.provider === "ollama" ? "ollama" : (/^https:/.test(draft.endpoint) ? "cloud" : "llamacpp");
+    };
+    const endpoint = h("input", { type: "url", value: draft.endpoint, placeholder: "http://127.0.0.1:11434", spellcheck: "false" });
+    const model = h("input", { type: "text", value: draft.model, placeholder: "llama3.1:8b", spellcheck: "false" });
+    const key = h("input", { type: "password", placeholder: ai.api_key_set ? "••••••••  (" + t("key_saved") + ")" : t("key_ph"), autocomplete: "off" });
+    const timeout = h("input", { type: "range", min: "5", max: "900", step: "5", value: String(draft.timeout_seconds) });
+    const timeoutLbl = h("span", { class: "rp-hint", text: Math.round(draft.timeout_seconds) + " s" });
+    timeout.addEventListener("input", () => { draft.timeout_seconds = Number(timeout.value); timeoutLbl.textContent = timeout.value + " s"; });
+    const ctxChars = h("input", { type: "range", min: "0", max: "4000", step: "100", value: String(draft.history.ai_context_chars) });
+    const ctxLbl = h("span", { class: "rp-hint", text: draft.history.ai_context_chars + " " + t("chars") });
+    ctxChars.addEventListener("input", () => { draft.history.ai_context_chars = Number(ctxChars.value); ctxLbl.textContent = ctxChars.value + " " + t("chars"); });
+    const embModel = h("input", { type: "text", value: draft.history.embeddings.model, spellcheck: "false" });
+    const result = h("div");
+    const cloudBox = h("div", { class: "rp-section" });
+    const keyBox = h("div", { class: "rp-section" });
+    const fieldsBox = h("div", { class: "rp-section" });
+    const isLocal = () => /^https?:\/\/(127\.\d+\.\d+\.\d+|localhost|\[::1\])(:\d+)?(\/|$)/i.test(endpoint.value.trim());
+    const presets = h("div", { class: "rp-presets" });
+    const drawPresets = () => presets.replaceChildren(...ai.presets.map((p) => h("button", { type: "button", class: presetOf() === p.id ? "active" : "",
+      onclick: () => {
+        draft.provider = p.provider; if (p.endpoint) { draft.endpoint = p.endpoint; endpoint.value = p.endpoint; }
+        if (p.model && (!model.value || ai.presets.some((q) => q.model === model.value))) { draft.model = p.model; model.value = p.model; }
+        refresh();
+      } }, t("preset_" + p.id), h("small", { text: t("preset_" + p.id + "_d") }))));
+    const refresh = () => {
+      drawPresets();
+      fieldsBox.classList.toggle("hidden", draft.provider === "none");
+      const cloud = draft.provider !== "none" && !isLocal();
+      cloudBox.classList.toggle("hidden", !cloud);
+      keyBox.classList.toggle("hidden", draft.provider !== "openai_compatible");
+    };
+    endpoint.addEventListener("input", () => { draft.endpoint = endpoint.value.trim(); refresh(); });
+    model.addEventListener("input", () => { draft.model = model.value.trim(); });
+    const consent = sw(draft.allow_cloud, (v) => { draft.allow_cloud = v; });
+    cloudBox.append(h("div", { class: "callout warn small", text: t("cloud_warn") }), h("div", { class: "rp-row" }, h("span", { text: t("allow_cloud") }), consent));
+    keyBox.append(h("label", { text: t("api_key") }), key,
+      h("div", { class: "rp-row" }, h("span", { class: "key-state rp-hint", text: ai.api_key_set ? t("key_saved_where", { s: ai.key_storage === "dpapi" ? "Windows DPAPI" : ai.key_storage }) : t("key_none") }),
+        ai.api_key_set ? h("button", { class: "ghost small", type: "button", onclick: () => save({ clear_key: true }) }, t("remove")) : null));
+    fieldsBox.append(h("label", { text: t("endpoint") }), endpoint, h("label", { text: t("model") }), model,
+      h("div", { class: "rp-row" }, h("span", { class: "rp-label", text: t("timeout") }), timeoutLbl), timeout);
+    const save = async (extra) => {
+      const body = { provider: draft.provider, endpoint: draft.endpoint, model: draft.model, timeout_seconds: draft.timeout_seconds,
+        allow_cloud: draft.allow_cloud, history: draft.history, ...(extra || {}) };
+      if (key.value) body.api_key = key.value;
+      try { state.ai = await api("/api/ai", body); key.value = ""; toast(t("ok_saved"), "ok"); renderChrome(); renderRunPanel(); if (state.view === "chat" && !chat.busy) renderChat(); }
+      catch (e) { result.replaceChildren(h("div", { class: "callout bad small", text: e.message })); }
+    };
+    const test = async () => {
+      result.replaceChildren(h("div", { class: "rp-hint", text: t("testing") }));
+      try {
+        const r = await api("/api/ai/test", {});
+        result.replaceChildren(h("div", { class: r.status === "ok" ? "callout small" : "callout bad small" },
+          h("b", { text: r.status === "ok" ? t("test_ok", { ms: r.ms }) : t("test_fail", { s: r.status }) }), r.detail ? h("div", { class: "rp-hint", text: r.detail }) : null,
+          r.summary ? h("div", { class: "rp-hint", text: r.summary }) : null));
+      } catch (e) { result.replaceChildren(h("div", { class: "callout bad small", text: e.message })); }
+    };
+    panel.replaceChildren(
+      h("div", { class: "rp-head" }, h("h2", { text: t("run_settings") }), h("button", { class: "icon-btn", type: "button", title: t("close"), onclick: () => togglePanel(false) }, icon("x"))),
+      h("div", { class: "rp-body" },
+        h("div", { class: "rp-section" }, h("span", { class: "rp-label", text: t("ai_model") }), presets, h("div", { class: "rp-hint", text: t("ai_role") })),
+        fieldsBox, cloudBox, keyBox,
+        h("div", { class: "rp-section" }, h("span", { class: "rp-label", text: t("hist_ctx") }),
+          h("div", { class: "rp-row" }, h("span", { text: t("hist_ctx_on") }), sw(draft.history.ai_context, (v) => { draft.history.ai_context = v; })),
+          h("div", { class: "rp-row" }, h("span", { class: "rp-hint", text: t("hist_ctx_budget") }), ctxLbl), ctxChars),
+        h("div", { class: "rp-section" }, h("span", { class: "rp-label", text: t("semantic") }),
+          h("div", { class: "rp-row" }, h("span", { text: t("semantic_on") }), sw(draft.history.embeddings.enabled, (v) => { draft.history.embeddings.enabled = v; })),
+          embModel, h("div", { class: "rp-hint", text: t("semantic_d") })),
+        h("div", { class: "rp-row" },
+          h("button", { class: "primary", type: "button", onclick: () => { draft.history.embeddings.model = embModel.value.trim(); save(); } }, t("save")),
+          h("button", { class: "secondary", type: "button", onclick: test }, icon("sparkle"), t("test_conn"))),
+        result));
+    refresh();
+  }
+
+  async function aiTriage(fp, box) {
+    box.replaceChildren(h("div", { class: "ai-card" }, h("div", { class: "ai-head" }, icon("sparkle"), t("ai_thinking")), h("div", { class: "progress" }, h("span"))));
+    try {
+      const r = await api("/api/triage", { fingerprint: fp });
+      const ok = r.status === "ok";
+      box.replaceChildren(h("div", { class: "ai-card" },
+        h("div", { class: "ai-head" }, icon("sparkle"), `${r.provider} · ${ok ? (r.priority || "") + (r.confidence != null ? " · " + Math.round(r.confidence * 100) + "%" : "") : r.status}`),
+        h("div", { text: ok ? r.summary : (r.detail || r.status) }),
+        ok ? h("div", { class: "rp-hint", style: "margin-top:4px", text: t("ai_advisory") }) : null));
+    } catch (e) { box.replaceChildren(h("div", { class: "callout bad small", text: e.message })); }
+  }
+  function aiButton(fp) {
+    const box = h("div");
+    const off = state.ai && state.ai.provider === "none";
+    const btn = h("button", { class: "secondary small", type: "button", onclick: () => (off ? togglePanel(true) : aiTriage(fp, box)) }, icon("sparkle"), off ? t("ai_setup") : t("ai_analyze"));
+    return h("div", { style: "margin-top:8px" }, btn, box);
   }
 
   // ---------------------------------------------------------------- dashboard
@@ -664,7 +968,8 @@
         h("div", { class: "card" }, h("h3", null, icon("monitor"), t("system")),
           h("div", { class: "list" }, [["Desktop", sys.desktop_version], ["Agent", sys.agent_version], ["OS", sys.os], ["Python", sys.python], ["State", sys.state_dir], ["Config", sys.config || "—"]]
             .map(([k, v]) => h("div", { class: "row" }, h("span", { class: "muted", style: "width:90px", text: k }), h("span", { class: "grow mono", text: v || "—" })))),
-          h("p", { class: "muted small", text: t("ai_note", { p: sys.ai_provider, c: sys.ai_cloud_allowed ? t("allowed") : t("blocked") }) })),
+          h("p", { class: "muted small", text: t("ai_note", { p: sys.ai_provider === "none" ? t("ai_off_short") : `${sys.ai_provider} · ${sys.ai_model}`, c: sys.ai_cloud_allowed ? t("allowed") : t("blocked") }) }),
+          h("button", { class: "primary small", type: "button", onclick: () => togglePanel(true) }, icon("sparkle"), t("ai_open_settings"))),
         h("div", { class: "card" }, h("h3", null, icon("gear"), t("appearance")),
           h("div", { class: "toolbar" }, h("span", { class: "muted", style: "width:90px", text: "Theme" }),
             h("button", { class: theme === "dark" ? "primary small" : "ghost small", type: "button", onclick: () => { document.documentElement.dataset.theme = "dark"; setPref("theme", "dark"); renderSettings(); } }, t("theme_dark")),
@@ -677,10 +982,13 @@
   const RENDER = { chat: renderChat, dashboard: renderDashboard, findings: renderFindings, tasks: renderTasks, monitor: renderMonitor,
     reports: renderReports, history: renderHistory, audit: renderAudit, settings: renderSettings };
 
-  function setLang(l) { lang = l; setPref("lang", l); document.documentElement.lang = l; renderChrome(); go(state.view); }
+  function setLang(l) { lang = l; setPref("lang", l); document.documentElement.lang = l; renderChrome(); go(state.view); if (state.panel) renderRunPanel(); }
 
   // ---------------------------------------------------------------- boot
   document.getElementById("lang-toggle").addEventListener("click", () => setLang(lang === "id" ? "en" : "id"));
+  document.getElementById("nav-toggle").addEventListener("click", () => { state.navCollapsed = !state.navCollapsed; setPref("nav", state.navCollapsed ? "1" : "0"); renderNav(); });
+  document.getElementById("new-chat").addEventListener("click", newChat);
+  document.getElementById("model-pill").addEventListener("click", () => togglePanel());
   document.getElementById("estop").addEventListener("click", async () => {
     try {
       if (state.status && state.status.emergency_stop) { await api("/api/resume", {}); toast(t("r_resume"), "ok"); }
@@ -696,5 +1004,8 @@
   const ping = () => api("/api/ping").catch(() => {});
   ping(); setInterval(ping, 20000);
   setInterval(refreshStatus, 8000);
+  loadAi().then(() => { if (state.panel) renderRunPanel(); });
+  loadSessions();
+  api("/api/targets").then((x) => { state.targets = x; }).catch(() => {});
   refreshStatus().then(() => go(VIEWS.some(([v]) => v === state.view) ? state.view : "chat"));
 })();

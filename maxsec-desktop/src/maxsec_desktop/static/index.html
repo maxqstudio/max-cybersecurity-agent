@@ -8,16 +8,22 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<div class="app">
+<div class="app" id="app">
   <aside class="sidebar">
     <div class="brand">
-      <img src="logo.svg" alt="" width="30" height="30">
-      <div>
+      <button id="nav-toggle" class="icon-btn" type="button" aria-label="Menu"></button>
+      <img src="logo.svg" alt="" width="26" height="26" class="brand-logo">
+      <div class="brand-text">
         <div class="brand-name">MaxSec</div>
         <div class="brand-sub" data-i18n="brand_sub">Defensive agent</div>
       </div>
     </div>
+    <button id="new-chat" class="new-chat" type="button"></button>
     <nav id="nav" class="nav"></nav>
+    <div class="recents">
+      <div class="recents-title" data-i18n="recent">Recent</div>
+      <div id="recents" class="recents-list"></div>
+    </div>
     <div class="sidebar-foot">
       <div id="health-pill" class="health-pill"><span class="dot"></span><span class="txt">…</span></div>
       <div class="foot-row">
@@ -28,18 +34,20 @@
   </aside>
   <main class="main">
     <header class="topbar">
-      <div>
+      <div class="title-wrap">
         <h1 id="page-title">MaxSec</h1>
         <div id="page-sub" class="muted"></div>
       </div>
       <div class="top-actions">
         <span id="chip-monitor" class="chip"></span>
         <span id="chip-job" class="chip hidden"></span>
+        <button id="model-pill" class="model-pill" type="button"></button>
         <button id="estop" class="danger" type="button"></button>
       </div>
     </header>
     <section id="view" class="view"></section>
   </main>
+  <aside id="runpanel" class="runpanel" aria-label="Run settings"></aside>
 </div>
 <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
 <aside id="drawer" class="drawer hidden" aria-hidden="true"></aside>

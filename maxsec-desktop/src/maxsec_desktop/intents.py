@@ -1,9 +1,9 @@
 """Deterministic command router for the agent chat (Indonesian + English).
 
-The chat box is *not* a free-form LLM chat (docs/DEFENSIVE_HARNESS.md forbids a generic
-chat endpoint). Each message is matched against a closed set of intents that map 1:1 to
-catalog tasks or read-only views. Anything offensive, mixed-purpose or unknown is
-rejected before anything runs, and there is no fallback to a model.
+Used when no AI model is configured (command mode), and its offensive-term list also feeds
+the pre-inference screen of the scoped LLM agent in ``agentchat.py``. Each message is matched
+against a closed set of intents that map 1:1 to catalog tasks or read-only views. Anything
+offensive, mixed-purpose or unknown is rejected before anything runs.
 """
 
 from __future__ import annotations

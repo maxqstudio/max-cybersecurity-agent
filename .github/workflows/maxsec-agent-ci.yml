@@ -132,6 +132,106 @@ jobs:
           path: maxsec-desktop/dist/installer/*.exe
           retention-days: 14
 
+  desktop-ui-windows:
+    name: Windows UI check (installed app, real local model, every page)
+    needs: lint
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      OLLAMA_VERSION: v0.9.0
+      LIVE_MODEL: qwen2.5:3b
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: maxsec-desktop
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install ..\maxsec-agent ".[build]" pytest==8.3.4
+      - name: Build and silently install MaxSec
+        run: |
+          ./packaging/windows/build.ps1 -SkipInstall
+          $setup = Get-ChildItem dist\installer\MaxSec-Setup-*.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exit $($p.ExitCode)" }
+      - name: MaxSec.exe is a GUI app (no console window of its own)
+        run: |
+          $exe = Join-Path $env:LOCALAPPDATA "Programs\MaxSec\MaxSec.exe"
+          $b = [IO.File]::ReadAllBytes($exe)
+          $pe = [BitConverter]::ToInt32($b, 0x3C)
+          $subsystem = [BitConverter]::ToUInt16($b, $pe + 0x5C)
+          "PE subsystem: $subsystem (2 = Windows GUI, 3 = console)"
+          if ($subsystem -ne 2) { throw "MaxSec.exe is not a GUI-subsystem executable" }
+      - name: Start a real local model (Ollama, pinned release)
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "ollama"
+          Invoke-WebRequest "https://github.com/ollama/ollama/releases/download/$env:OLLAMA_VERSION/ollama-windows-amd64.zip" -OutFile "$dir.zip"
+          Expand-Archive "$dir.zip" -DestinationPath $dir
+          Start-Process (Join-Path $dir "ollama.exe") -ArgumentList "serve" -WindowStyle Hidden
+          for ($i = 0; $i -lt 60; $i++) { try { Invoke-RestMethod http://127.0.0.1:11434/api/version; break } catch { Start-Sleep 2 } }
+          & (Join-Path $dir "ollama.exe") pull $env:LIVE_MODEL
+          if ($LASTEXITCODE -ne 0) { throw "model pull failed" }
+      - name: Live agent tests against the real model
+        env:
+          MAXSEC_LIVE_OLLAMA: http://127.0.0.1:11434
+        run: |
+          $env:MAXSEC_LIVE_MODEL = $env:LIVE_MODEL
+          python -m pytest -q -s tests/test_agent_live.py
+      - name: Screenshot every page of the installed app (Edge) with assertions
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+          PW_CHANNEL: msedge
+        run: |
+          $state = Join-Path $env:RUNNER_TEMP "ui-state"
+          python tests/ui/prep_demo.py $state (Join-Path $env:RUNNER_TEMP "shop-backend") $env:LIVE_MODEL
+          $urlFile = Join-Path $env:RUNNER_TEMP "url.txt"
+          $exe = Join-Path $env:LOCALAPPDATA "Programs\MaxSec\MaxSec.exe"
+          Start-Process $exe -ArgumentList "--no-window","--port","8765","--state-dir","`"$state`"","--url-file","`"$urlFile`""
+          for ($i = 0; $i -lt 30 -and -not (Test-Path $urlFile); $i++) { Start-Sleep 1 }
+          $pw = Join-Path $env:RUNNER_TEMP "pw"
+          New-Item -ItemType Directory $pw | Out-Null
+          npm install --prefix $pw --no-audit --no-fund playwright@1.48.2
+          $env:NODE_PATH = Join-Path $pw "node_modules"
+          node tests/ui/shots.js (Get-Content $urlFile -Raw).Trim() (Join-Path $env:RUNNER_TEMP "shots")
+      - uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        if: always()
+        with:
+          name: windows-ui-screenshots
+          path: ${{ runner.temp }}/shots
+          retention-days: 30
+
+  publish-ui-screenshots:
+    name: Publish Windows UI screenshots for review
+    needs: desktop-ui-windows
+    # Same-repo runs only (never forks). Only this tiny job can write, and it only force-pushes
+    # the screenshot images to the review branch `ci-ui-screenshots`; it runs no repository code.
+    if: always() && needs.desktop-ui-windows.result != 'skipped' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: windows-ui-screenshots
+          path: shots
+      - name: Push screenshots to the ci-ui-screenshots branch
+        working-directory: shots
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.desktop-ui-windows.result }}
+        run: |
+          printf '# Windows UI screenshots\n\nCommit %s, UI job result: %s\n' "$GITHUB_SHA" "$RESULT" > README.md
+          git init -q -b ci-ui-screenshots
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Windows UI screenshots for $GITHUB_SHA"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:ci-ui-screenshots
+
   self-audit:
     name: Self-audit of this repository
     needs: lint

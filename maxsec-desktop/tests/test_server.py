@@ -162,3 +162,22 @@ def test_smoke_test_flag(tmp_path):
     assert main(["--state-dir", str(tmp_path / "st"), "--smoke-test", str(out)]) == 0
     data = json.loads(out.read_text(encoding="utf-8"))
     assert data["ok"] and all(data["checks"].values())
+
+
+def test_agent_chat_needs_ai_and_streams_ndjson(srv, service):
+    from maxsec_desktop.agentchat import AgentChat
+    from test_agentchat import ScriptedClient
+
+    st, _, body = call(srv, "POST", "/api/agent/chat", {"text": "halo"})
+    assert st == 409 and body["error"] == "ai_off"
+    service.update_ai_settings({"provider": "ollama", "endpoint": "http://127.0.0.1:11434", "model": "m"})
+    srv.agent_chat = AgentChat(service, lambda ai: ScriptedClient([{"tokens": ["Halo, ", "aku MaxSec."]}]))
+    st, headers, raw = call(srv, "POST", "/api/agent/chat", {"text": "halo"})
+    assert st == 200 and headers["Content-Type"].startswith("application/x-ndjson")
+    assert "Content-Security-Policy" in headers
+    events = [json.loads(line) for line in raw.decode().splitlines()]
+    assert [e["type"] for e in events] == ["session", "token", "token", "final", "done"]
+    st, _, body = call(srv, "POST", "/api/agent/chat", {"text": "halo", "model": "evil"})
+    assert st == 400
+    st, _, _ = call(srv, "POST", "/api/agent/chat", {"text": "halo"}, token=False)
+    assert st == 401

@@ -88,12 +88,27 @@ class SafeRunner:
                 encoding="utf-8",
                 errors="replace",
                 check=False,
+                **no_window_kwargs(),
             )
         except subprocess.TimeoutExpired:
             return RunResult(name, None, timed_out=True, error="timeout")
         except OSError as exc:
             return RunResult(name, None, error=f"{type(exc).__name__}: {exc}")
         return RunResult(name, proc.returncode, proc.stdout[:MAX_OUTPUT], proc.stderr[:MAX_OUTPUT])
+
+
+def no_window_kwargs(platform: str | None = None) -> dict:
+    """On Windows, keep collectors (netsh, powershell, reg...) from flashing a console window.
+
+    The desktop app is a GUI-subsystem exe with no console, so every console child would otherwise
+    get its own visible terminal window.
+    """
+    if (platform or sys.platform) != "win32":
+        return {}
+    si = subprocess.STARTUPINFO()  # type: ignore[attr-defined]
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW  # type: ignore[attr-defined]
+    si.wShowWindow = 0  # SW_HIDE
+    return {"creationflags": subprocess.CREATE_NO_WINDOW, "startupinfo": si}  # type: ignore[attr-defined]
 
 
 class FakeRunner:

@@ -1,18 +1,23 @@
 # MaxSec Desktop (Windows)
 
-A desktop app for the MaxSec defensive security agent, with an agent-style chat, a
-findings dashboard, audits and scans, monitoring, reports and local history. **Windows 10/11
+A desktop app for the MaxSec defensive security agent: an AI agent chat that runs on your
+own model (Ollama, llama.cpp, LM Studio or a cloud API) and can audit this computer and scan
+your registered folders through a closed set of defensive tools, plus a findings dashboard,
+monitoring, reports and local history. **Windows 10/11
 only.** On Linux and macOS you keep using the `maxsec` terminal CLI from `../maxsec-agent`.
 
 > **Ringkas (ID):** Unduh `MaxSec-Setup-<versi>.exe`, jalankan installer, lalu buka
-> **MaxSec** dari Start menu. Tidak perlu admin dan tidak perlu Python. Daftarkan folder
-> proyek di **Pengaturan**, lalu ketik misalnya “audit komputer ini” atau “scan semua di
-> proyek-saya” di tab **Agent**. Semua data tetap di komputer kamu
+> **MaxSec** dari Start menu. Tidak perlu admin dan tidak perlu Python. Klik tombol model
+> di kanan atas untuk memilih AI (Ollama lokal, llama.cpp, LM Studio atau API key cloud),
+> daftarkan folder proyek di **Pengaturan**, lalu ngobrol dengan agent, misalnya “audit
+> komputer ini dan jelaskan yang paling penting”. Semua data tetap di komputer kamu
 > (`%LOCALAPPDATA%\maxsec`).
 
-| Agent | Dashboard | Findings |
-|---|---|---|
-| ![Agent chat](docs/agent-chat.png) | ![Dashboard](docs/dashboard.png) | ![Finding detail](docs/findings.png) |
+| Agent with tool calls | Model settings |
+|---|---|
+| ![Agent chat](docs/agent-chat.png) | ![Run settings panel](docs/run-settings.png) |
+| **Dashboard** | **Finding + AI analysis** |
+| ![Dashboard](docs/dashboard.png) | ![Finding detail](docs/findings.png) |
 
 ## Install
 
@@ -32,7 +37,7 @@ are evidence. Delete that folder yourself to remove them.
 
 | Tab | What it does |
 |---|---|
-| **Agent** | Chat-style console (Indonesian or English). Messages map to a *closed* set of defensive tasks: “audit komputer ini”, “scan secrets di repo-a”, “tampilkan temuan high”, “jelaskan 3fa9c1”, “buat laporan sarif”, “status”, “stop”. Sessions are listed on the left and searchable. |
+| **Agent** | AI agent chat (Indonesian or English) with streamed answers. The model calls defensive tools (host audit, folder scan, findings, report, history search) and each call shows up as an expandable step with its results. Conversations are kept and listed under *Recent*. With no model configured it works as a command console (“audit komputer ini”, “tampilkan temuan high”, “buat laporan sarif”). |
 | **Dashboard** | Open findings, critical+high, coverage gaps, audit-chain integrity, severity mix, top findings, agent health, quick actions. |
 | **Findings** | Filter/search table; the detail drawer shows the description, remediation, redacted evidence and any local-AI triage note. |
 | **Audit & Scan** | Host audit, folder scan (secrets / workflows / Firebase / deps / all), FIM, Cloudflare, one scheduler cycle, plus job history. |
@@ -44,6 +49,25 @@ are evidence. Delete that folder yourself to remove them.
 
 The red **Emergency stop** button in the top bar is always visible. It cancels queued work,
 turns monitoring off and refuses new tasks until you press **Resume**.
+
+## AI model (run settings panel)
+
+Click the model button in the top bar to open the panel on the right.
+
+| Preset | Endpoint | Notes |
+|---|---|---|
+| **Ollama** | `http://127.0.0.1:11434` | Recommended. Tool calling works well with `qwen2.5:7b` (or `qwen2.5:3b` on small machines) and `llama3.1:8b`. Ollama must be on this computer. |
+| **llama.cpp** | `http://127.0.0.1:8080` | Start `llama-server` with `--jinja` so tool calling is enabled. |
+| **LM Studio** | `http://127.0.0.1:1234` | Enable the local server in LM Studio. |
+| **Cloud API** | any OpenAI-compatible `https://` URL | Needs the *Allow cloud AI* consent switch and an API key. Only redacted data leaves the machine. |
+
+- The **API key** is stored on this computer only, encrypted with Windows DPAPI for your
+  user account (`%LOCALAPPDATA%\maxsec\desktop-secret.json`). It is never shown again,
+  never written to history or the audit trail, and never passed to the audit commands.
+- **Test connection** sends one synthetic finding to the model and reports the latency.
+- **History memory** sends at most N characters of relevant, redacted history snippets
+  with each turn (default 1200). Semantic search with a local embedding model is optional.
+- If a model does not support tool calling, the agent says so and answers without tools.
 
 ## Why this stack
 
@@ -67,11 +91,16 @@ later if the UI outgrows vanilla JS.
 
 ## Security model (defensive-only)
 
-- **No free-form chat.** Per `docs/DEFENSIVE_HARNESS.md` there is no generic chat or LLM
-  endpoint. `intents.py` routes each message deterministically to a catalog task or a
-  read-only view. Offensive or mixed requests (exploit, brute force, port scan, phishing,
-  malware, bypass and so on) are refused before anything runs, and the refusal is written to
-  the audit trail. Unknown requests are refused too, with no model fallback.
+- **Scoped agent, not a generic chat** (`docs/DEFENSIVE_HARNESS.md`, *Scoped agent chat*).
+  Each message is screened before inference: requests for attack material or offensive
+  requests without a defensive purpose (exploit, brute force, port scan, phishing, malware,
+  bypass and so on) are refused and audited, and the model never sees them. The model can
+  only call the closed, read-only tool catalog in `agentchat.py`; arguments are validated
+  against strict schemas, folders are picked by registered ID only, and every call is
+  audited. Tool output is redacted before it reaches the model. No tool can register
+  folders, change settings, resume an emergency stop, run commands or reach the network.
+- **No windows popping up.** `MaxSec.exe` is a GUI-subsystem app (checked in CI) and every
+  audit command runs with `CREATE_NO_WINDOW`, so no console windows flash during audits.
 - **Closed task catalog with strict schemas.** Tasks are `host_audit`, `scan`, `fim`,
   `cloudflare` and `scheduler_tick`, and unknown tasks or parameters are rejected.
 - **Targets are never free text.** Scans run only on folders registered by hand in
@@ -119,7 +148,13 @@ python -m pytest
 ```
 
 Options: `--config <file>` (same JSON config as the CLI), `--state-dir <dir>`, `--browser`,
-`--port`, `--smoke-test <out.json>` (self-check used by CI and the build script).
+`--port`, `--url-file <file>` (with `--no-window`), `--smoke-test <out.json>` (self-check
+used by CI and the build script).
+
+`tests/ui/shots.js` drives every page with Playwright and fails on console/CSP errors,
+oversized icons or horizontal overflow. CI runs it in the `desktop-ui-windows` job against
+the *installed* app in Edge with a real local model (Ollama + `qwen2.5:3b`), together with
+`tests/test_agent_live.py`.
 
 ## Build the installer
 

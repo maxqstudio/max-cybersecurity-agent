@@ -113,3 +113,20 @@ def test_ai_triage_recorded_without_changing_severity(tmp_path, vuln_project, co
         f = next(x for x in a.store.list_findings() if x.rule_id == "WF002" and x.severity.value == "critical")
         tri = a.store.triage_for(f.fingerprint())
         assert tri and tri[0]["status"] == "ok"
+
+
+def test_unverified_run_does_not_resolve_findings(tmp_path, config_for):
+    fx = tmp_path / "cf.json"
+    data = cloudflare_fixture()
+    fx.write_text(json.dumps(data))
+    cfg = config_for(tmp_path, cloudflare_zones=["zone-bad"])
+    cfg["cloudflare"]["fixture"] = str(fx)
+    with _agent(tmp_path, cfg) as a:
+        a.ingest(a.run_task("cloudflare"))
+        before = len(a.store.list_findings())
+        assert before > 0
+        data["/zones/zone-bad/settings"] = {"__status__": 403}
+        data["/zones/zone-bad/dns_records"] = {"__status__": 403}
+        fx.write_text(json.dumps(data))
+        a.ingest(a.run_task("cloudflare"))  # token lost permission: nothing observed
+        assert len(a.store.list_findings()) == before

@@ -132,8 +132,11 @@ class Agent:
         for r in reports:
             new, seen = self.store.upsert_findings(r.findings)
             self.store.record_coverage(r.collector, r.target, r.checks)
-            stats["resolved"] += self.store.resolve_missing(r.collector, r.target,
-                                                           {f.fingerprint() for f in r.findings})
+            # Only auto-resolve when every check actually observed its target: a finding that
+            # disappears because the source became unreachable is NOT fixed ("no data is not safe").
+            if not any(c.status in (CheckStatus.UNVERIFIED, CheckStatus.ERROR) for c in r.checks):
+                stats["resolved"] += self.store.resolve_missing(r.collector, r.target,
+                                                               {f.fingerprint() for f in r.findings})
             stats["new"] += len(new)
             stats["seen"] += len(seen)
             stats["alerts"] += self.alerter.notify(new)

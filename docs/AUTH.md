@@ -23,3 +23,6 @@ Coding agents are tool-capable processes, not ordinary completion APIs. Run only
 - https://antigravity.google/docs/install?tab=cli
 - https://antigravity.google/docs/cli/headless/
 - https://code.claude.com/docs/en/legal-and-compliance
+
+## Defensive harness constraint
+All providers (including official coding-agent runtimes) receive only bounded, typed defensive tasks and sanitized evidence. No arbitrary prompt endpoint, model-controlled tool calls, shell, MCP, host mounts or cloud credentials. Keep adapters disabled until vendor terms AND runtime isolation are verified. A successful login does not grant execution permission. See [DEFENSIVE_HARNESS.md](DEFENSIVE_HARNESS.md).

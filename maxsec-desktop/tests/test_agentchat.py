@@ -11,7 +11,6 @@ import pytest
 from maxsec_desktop import agentchat
 from maxsec_desktop.agentchat import AgentChat, ChatClient, OllamaChat, OpenAIChat, screen, text_tool_call, tool_specs
 
-
 FAKE_KEY = "-".join(["sk", "test", "1234567890"])  # built at runtime: not a literal for secret scanners
 
 

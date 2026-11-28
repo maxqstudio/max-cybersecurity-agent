@@ -442,36 +442,35 @@ class DesktopService:
 
     def run_job(self, job: Job) -> None:
         """Execute one validated job synchronously (the worker thread calls this)."""
+        state, result, error = "failed", None, None
         try:
             if self.stopped():
                 raise TaskRejected("emergency stop is active")
-            result = self._execute(job.task, job.params)
+            res = self._execute(job.task, job.params)
             with self._agent() as a:
                 a.store.heartbeat("desktop", "idle", f"last desktop task: {job.task}")  # not "ok": no staleness alarm
-            with self._lock:
-                job.state, job.result = "done", redact_obj(result)
+            state, result = "done", redact_obj(res)
         except (TaskRejected, PolicyViolation) as exc:
-            with self._lock:
-                job.state, job.error = "failed", str(exc)
+            error = str(exc)
         except Exception as exc:  # noqa: BLE001 - one failing task must not kill the worker
-            with self._lock:
-                job.state, job.error = "failed", f"{type(exc).__name__}: {exc}"
-        finally:
-            with self._lock:
-                job.finished_at = utcnow()
-            self._record_job(job)
+            error = f"{type(exc).__name__}: {exc}"
+        # Write history *before* the job looks finished, so anyone who sees the final state
+        # (UI, agent tool call, tests) also finds its history entry.
+        self._record_job(job, state, result, error)
+        with self._lock:
+            job.state, job.result, job.error, job.finished_at = state, result, error, utcnow()
 
-    def _record_job(self, job: Job) -> None:
+    def _record_job(self, job: Job, state: str, result: dict[str, Any] | None, error: str | None) -> None:
         sid = job.session_id
-        data: dict[str, Any] = {"task": job.task, "params": job.params, "state": job.state, "job_id": job.id,
+        data: dict[str, Any] = {"task": job.task, "params": job.params, "state": state, "job_id": job.id,
                                 "via": job.via}
-        if job.result:
-            data["summary"] = job.result.get("summary")
-            data["ingest"] = job.result.get("ingest")
-            s = job.result.get("summary") or {}
-            text = f"{job.task} {job.state}: {s.get('findings', 0)} finding(s) " + json.dumps(s.get("by_severity", {}))
+        if result:
+            data["summary"] = result.get("summary")
+            data["ingest"] = result.get("ingest")
+            s = result.get("summary") or {}
+            text = f"{job.task} {state}: {s.get('findings', 0)} finding(s) " + json.dumps(s.get("by_severity", {}))
         else:
-            text = f"{job.task} {job.state}: {job.error or ''}"
+            text = f"{job.task} {state}: {error or ''}"
         try:
             with self._history() as h:
                 if h is None:

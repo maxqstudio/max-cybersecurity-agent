@@ -3,9 +3,9 @@ name: maxsec-agent CI
 on:
   push:
     branches: [main]
-    paths: ["maxsec-agent/**", "maxsec-desktop/**", ".github/workflows/maxsec-agent-ci.yml"]
+    paths: ["maxsec-agent/**", "maxsec-desktop/**", ".github/workflows/maxsec-agent-ci.yml", ".github/workflows/release.yml"]
   pull_request:
-    paths: ["maxsec-agent/**", "maxsec-desktop/**", ".github/workflows/maxsec-agent-ci.yml"]
+    paths: ["maxsec-agent/**", "maxsec-desktop/**", ".github/workflows/maxsec-agent-ci.yml", ".github/workflows/release.yml"]
   schedule:
     - cron: "17 3 * * 1" # weekly regression + self-audit
   workflow_dispatch:

@@ -1,0 +1,108 @@
+name: maxsec-agent CI
+
+on:
+  push:
+    branches: [main]
+    paths: ["maxsec-agent/**", ".github/workflows/maxsec-agent-ci.yml"]
+  pull_request:
+    paths: ["maxsec-agent/**", ".github/workflows/maxsec-agent-ci.yml"]
+  schedule:
+    - cron: "17 3 * * 1" # weekly regression + self-audit
+  workflow_dispatch:
+
+# Least privilege: read-only token, no secrets used anywhere in this workflow.
+permissions:
+  contents: read
+
+concurrency:
+  group: maxsec-agent-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: maxsec-agent
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ruff==0.8.4
+      - run: python -m ruff check .
+      - run: python -m compileall -q src harness tests
+
+  test:
+    name: Test (${{ matrix.os }}, py${{ matrix.python }})
+    needs: lint
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install (runtime has zero third-party dependencies)
+        run: python -m pip install -e ".[dev]"
+      - name: Unit + adversarial tests
+        run: python -m pytest -ra --junitxml=harness-out/junit.xml
+      - name: End-to-end harness
+        run: python harness/run_harness.py --out harness-out
+      - name: Real host posture audit (evidence only, does not fail the build)
+        if: always()
+        run: python -m maxsec --state-dir harness-out/host-state --quiet host-audit --format md --out harness-out/host-audit.md --fail-on critical
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: evidence-${{ matrix.os }}-py${{ matrix.python }}
+          path: |
+            maxsec-agent/harness-out/*.json
+            maxsec-agent/harness-out/*.md
+            maxsec-agent/harness-out/*.xml
+          retention-days: 14
+
+  self-audit:
+    name: Self-audit of this repository
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e .
+      - name: Scan repo (secrets, workflows, Firebase rules, dependencies)
+        run: |
+          set +e
+          python -m maxsec --state-dir "$RUNNER_TEMP/st" --quiet scan all .. --format md --out self-audit.md --fail-on high
+          rc=$?
+          cat self-audit.md >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      - name: SARIF export
+        if: always()
+        run: python -m maxsec --state-dir "$RUNNER_TEMP/st" --quiet scan all .. --format sarif --out self-audit.sarif --no-store --fail-on critical
+      - uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        if: always()
+        with:
+          name: self-audit
+          path: |
+            maxsec-agent/self-audit.md
+            maxsec-agent/self-audit.sarif
+          retention-days: 14

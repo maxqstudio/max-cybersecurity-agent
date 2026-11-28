@@ -11,6 +11,9 @@ Local-first, provider-neutral defensive security operations agent for authorized
 - Reviewed and pinned security skills; evidence-backed findings, least privilege and owner-controlled mitigation.
 - Windows, Linux and macOS; local data and credentials; no mandatory hosted backend.
 
+## Agent prototype
+The runnable agent, harness and CI live in [`maxsec-agent/`](maxsec-agent/README.md).
+
 ## Documentation
 - [Product requirements](docs/PRD.md)
 - [Roadmap](docs/ROADMAP.md)

@@ -8,6 +8,16 @@ const path = require("path");
 const [url, out] = process.argv.slice(2);
 const VIEWS = ["chat", "dashboard", "findings", "tasks", "monitor", "reports", "history", "audit", "settings"];
 const problems = [];
+// page.waitForFunction evaluates its predicate with eval(), which the app's strict CSP
+// (no 'unsafe-eval') blocks in Edge. Poll with page.evaluate (CDP callFunctionOn) instead.
+async function until(page, fn, timeout) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    if (await page.evaluate(fn)) return true;
+    await page.waitForTimeout(500);
+  }
+  throw new Error("timed out after " + timeout + " ms");
+}
 
 (async () => {
   fs.mkdirSync(out, { recursive: true });
@@ -44,10 +54,13 @@ const problems = [];
   // a real agent turn: tool call + streamed answer
   await page.fill("#composer", process.env.SHOT_PROMPT || "Scan semua folder yang terdaftar lalu jelaskan apa yang harus aku perbaiki dulu.");
   await page.keyboard.press("Enter");
-  await page.waitForFunction(() => {
-    const m = [...document.querySelectorAll(".msg .meta")].pop();
-    return m && m.textContent.trim().length > 0;
-  }, null, { timeout: Number(process.env.SHOT_TIMEOUT || 600000) });
+  await until(page, () => {
+    const last = [...document.querySelectorAll(".msg")].pop();
+    const m = last && last.querySelector(".meta");
+    return !!((m && m.textContent.trim().length > 0) || (last && last.querySelector(".callout.bad, .refusal")));
+  }, Number(process.env.SHOT_TIMEOUT || 900000));
+  const agentErr = await page.evaluate(() => { const b = [...document.querySelectorAll(".msg")].pop().querySelector(".callout.bad"); return b ? b.textContent : ""; });
+  if (agentErr) problems.push("agent turn failed: " + agentErr);
   await page.evaluate(() => { const b = document.getElementById("messages"); b.scrollTop = 0; });
   await shot("02-chat-agent-tools");
   await page.evaluate(() => { const b = document.getElementById("messages"); b.scrollTop = b.scrollHeight; });
@@ -65,8 +78,8 @@ const problems = [];
     const ai = await page.$("#drawer button:has-text('AI')");
     if (ai) {
       await ai.click();
-      await page.waitForFunction(() => { const c = document.querySelector("#drawer .ai-card"); return c && !c.querySelector(".progress"); },
-        null, { timeout: Number(process.env.SHOT_TIMEOUT || 600000) }).catch(() => problems.push("AI triage did not finish"));
+      await until(page, () => { const c = document.querySelector("#drawer .ai-card"); return !!(c && !c.querySelector(".progress")); },
+        Number(process.env.SHOT_TIMEOUT || 900000)).catch(() => problems.push("AI triage did not finish"));
       await page.evaluate(() => { const d = document.getElementById("drawer"); d.scrollTop = d.scrollHeight; });
     }
     await shot(String(i++).padStart(2, "0") + "-finding-drawer");

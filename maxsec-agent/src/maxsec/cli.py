@@ -85,6 +85,18 @@ def _parser() -> argparse.ArgumentParser:
     asub.add_parser("verify")
     at = asub.add_parser("tail")
     at.add_argument("-n", type=int, default=20)
+    hi = sub.add_parser("history", help="local session history (desktop chat, CLI runs, scheduler)")
+    hsub = hi.add_subparsers(dest="history_cmd", required=True)
+    hl = hsub.add_parser("list", help="recent sessions with their summaries")
+    hl.add_argument("-n", type=int, default=20)
+    hs = hsub.add_parser("search", help="keyword search (SQLite FTS5)")
+    hs.add_argument("query")
+    hs.add_argument("-n", type=int, default=20)
+    hw = hsub.add_parser("show", help="messages of one session")
+    hw.add_argument("session")
+    hc = hsub.add_parser("context", help="preview the bounded snippet block the local AI would receive")
+    hc.add_argument("query")
+    hsub.add_parser("stats")
     return p
 
 
@@ -105,7 +117,10 @@ def _agent(args: argparse.Namespace, cfg: dict) -> Agent:
 
 def _emit(args: argparse.Namespace, reports: list[CollectorReport], cfg: dict, agent: Agent) -> int:
     if not args.no_store:
-        agent.ingest(reports, triage=True)
+        stats = agent.ingest(reports, triage=True)
+        s = summary(reports)
+        agent.record("cli", "task_result", f"{args.cmd}: {s['findings']} finding(s), {stats['new']} new",
+                     {"task": args.cmd, "summary": s, "ingest": stats})
     fmt = args.format
     text = _text(reports) if fmt == "text" else RENDERERS[fmt](reports)
     if args.out:
@@ -271,6 +286,8 @@ def _dispatch(args: argparse.Namespace) -> int:
             agent.resume()
             print("emergency stop cleared", file=sys.stderr)
             return EXIT_OK
+        if args.cmd == "history":
+            return _history(args, agent)
         if args.cmd == "audit":
             if args.audit_cmd == "verify":
                 ok, bad, rows = agent.store.verify_audit_chain()
@@ -281,6 +298,34 @@ def _dispatch(args: argparse.Namespace) -> int:
                        f"{row['target']}")
             return EXIT_OK
     return EXIT_ERROR
+
+
+def _history(args: argparse.Namespace, agent: Agent) -> int:
+    h = agent.history
+    if h is None:
+        print("history is disabled in the config (history.enabled=false)", file=sys.stderr)
+        return EXIT_ERROR
+    if args.history_cmd == "list":
+        for s in h.sessions(args.n):
+            _print(f"{s['id']:22} {s['updated_at']} {s['channel']:9} {s['message_count']:4} msg  {s['title']}")
+            if s.get("summary"):
+                _print(f"{'':22} {s['summary']}")
+    elif args.history_cmd == "search":
+        rows = h.search(args.query, args.n)
+        for r in rows:
+            _print(f"{r['ts']} {r['session_id']:22} {r['role']:8} {r['snippet']}")
+        _print(f"{len(rows)} match(es)")
+    elif args.history_cmd == "show":
+        if h.session(args.session) is None:
+            print("unknown session", file=sys.stderr)
+            return EXIT_ERROR
+        for m in h.messages(args.session):
+            _print(f"{m['ts']} {m['role']:8} {m['kind']:12} {m['text']}")
+    elif args.history_cmd == "context":
+        _print(h.context_for(args.query) or "(no relevant history)")
+    else:
+        _print(json.dumps(h.stats(), indent=2))
+    return EXIT_OK
 
 
 def _reports_from_store(agent: Agent) -> list[CollectorReport]:

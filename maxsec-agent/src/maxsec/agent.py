@@ -14,6 +14,7 @@ from maxsec.ai.gateway import AIGateway
 from maxsec.ai.providers import build_provider
 from maxsec.alerts import Alerter
 from maxsec.collectors import cloudflare, deps, fim, firebase_rules, host, secrets, workflows
+from maxsec.history import History, build_embedder
 from maxsec.models import CheckResult, CheckStatus, CollectorReport, Severity
 from maxsec.policy import PolicyEngine, PolicyViolation
 from maxsec.runner import SafeRunner
@@ -44,10 +45,32 @@ class Agent:
             self.state_dir / "alerts.jsonl" if al.get("jsonl", True) else None,
         )
         self.ai = AIGateway(provider if provider is not None else build_provider(config.get("ai", {})), self.policy)
+        hist = config.get("history", {})
+        self.history: History | None = None
+        if hist.get("enabled", True):
+            self.history = History(self.state_dir / "history.db", build_embedder(hist),
+                                   int(hist.get("retention_days", 365)))
         self._running = True
 
     def close(self) -> None:
         self.store.close()
+        if self.history is not None:
+            self.history.close()
+
+    def ai_context(self, query: str) -> str | None:
+        hist = self.config.get("history", {})
+        if self.history is None or not hist.get("ai_context", True):
+            return None
+        return self.history.context_for(query, max_chars=int(hist.get("ai_context_chars", 1200))) or None
+
+    def record(self, channel: str, kind: str, text: str, data: dict[str, Any] | None = None) -> None:
+        """Append a run to today's rolling history session for `channel` (best effort)."""
+        if self.history is None:
+            return
+        try:
+            self.history.add(self.history.daily_session(channel), "agent", kind, text, data)
+        except Exception:  # noqa: BLE001,S110 - history must never break monitoring
+            pass
 
     def __enter__(self) -> Agent:
         return self
@@ -145,7 +168,7 @@ class Agent:
             if triage and self.ai.provider is not None:
                 for f in new:
                     if f.severity.rank >= Severity.MEDIUM.rank:
-                        t = self.ai.triage(f)
+                        t = self.ai.triage(f, context=self.ai_context(f"{f.rule_id} {f.title}"))
                         self.store.add_triage(f.fingerprint(), t.provider, t.status, t.summary, t.confidence)
         return stats
 
@@ -181,6 +204,9 @@ class Agent:
                 self.store.complete(job["id"])
                 self.store.set_task_state(name, self.clock(), "ok", json.dumps(stats))
                 ran.append({"task": name, **stats})
+                self.record("scheduler", "task_result", f"{name}: {stats['new']} new, {stats['seen']} seen, "
+                            f"{stats['resolved']} resolved, {stats['unverified']} unverified",
+                            {"task": name, "ingest": stats})
             except Exception as exc:  # noqa: BLE001 - task isolation: one failure must not stop monitoring
                 status = self.store.fail(job["id"], f"{type(exc).__name__}: {exc}", now=self.clock())
                 self.store.set_task_state(name, self.clock(), "failed", str(exc))
@@ -188,6 +214,8 @@ class Agent:
                 ran.append({"task": name, "error": str(exc)})
         self.store.heartbeat("scheduler", "ok", f"ran {len(ran)} task(s)", self.clock())
         self.store.prune_audit(int(self.config.get("audit_retention_rows", 200000)))
+        if self.history is not None:
+            self.history.prune()
         return {"stopped": False, "ran": ran}
 
     def run_forever(self) -> None:

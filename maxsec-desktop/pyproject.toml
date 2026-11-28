@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "maxsec-desktop"
+version = "0.1.0"
+description = "Windows desktop app for the MaxSec defensive security agent (local-only UI)."
+readme = "README.md"
+requires-python = ">=3.10"
+# Runtime: only the standard library and the maxsec agent itself (install ../maxsec-agent first).
+dependencies = ["maxsec-agent>=0.1.0"]
+
+[project.optional-dependencies]
+dev = ["pytest==8.3.4", "ruff==0.8.4"]
+# Build-only: freezes the app into MaxSec.exe for the Inno Setup installer.
+build = ["pyinstaller==6.11.1"]
+
+[project.scripts]
+maxsec-desktop = "maxsec_desktop.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+maxsec_desktop = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 130
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "S", "UP", "I"]
+ignore = [
+  "S603", "S607",  # fixed argv to launch the Edge app window, shell=False
+  "UP038",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106", "S108", "S310"]

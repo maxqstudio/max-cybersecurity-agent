@@ -650,7 +650,7 @@
     const endpoint = h("input", { type: "url", value: draft.endpoint, placeholder: "http://127.0.0.1:11434", spellcheck: "false" });
     const model = h("input", { type: "text", value: draft.model, placeholder: "llama3.1:8b", spellcheck: "false" });
     const key = h("input", { type: "password", placeholder: ai.api_key_set ? "••••••••  (" + t("key_saved") + ")" : t("key_ph"), autocomplete: "off" });
-    const timeout = h("input", { type: "range", min: "5", max: "300", step: "5", value: String(draft.timeout_seconds) });
+    const timeout = h("input", { type: "range", min: "5", max: "900", step: "5", value: String(draft.timeout_seconds) });
     const timeoutLbl = h("span", { class: "rp-hint", text: Math.round(draft.timeout_seconds) + " s" });
     timeout.addEventListener("input", () => { draft.timeout_seconds = Number(timeout.value); timeoutLbl.textContent = timeout.value + " s"; });
     const ctxChars = h("input", { type: "range", min: "0", max: "4000", step: "100", value: String(draft.history.ai_context_chars) });

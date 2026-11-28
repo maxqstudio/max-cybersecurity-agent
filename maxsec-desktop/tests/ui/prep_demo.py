@@ -28,5 +28,5 @@ for task, params in (("host_audit", {}), ("scan", {"target_id": svc.targets()[0]
     while svc.job(j["id"])["state"] in ("queued", "running"):
         time.sleep(0.2)
     print(task, svc.job(j["id"])["state"])
-svc.update_ai_settings({"provider": "ollama", "endpoint": endpoint, "model": model, "timeout_seconds": 300})
+svc.update_ai_settings({"provider": "ollama", "endpoint": endpoint, "model": model, "timeout_seconds": 900})
 svc.close()

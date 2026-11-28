@@ -208,8 +208,8 @@ class DesktopService:
         timeout = body.get("timeout_seconds", cur["timeout_seconds"])
         if not isinstance(allow_cloud, bool):
             raise TaskRejected("allow_cloud must be true or false")
-        if not isinstance(timeout, (int, float)) or not 5 <= float(timeout) <= 300:
-            raise TaskRejected("timeout must be between 5 and 300 seconds")
+        if not isinstance(timeout, (int, float)) or not 5 <= float(timeout) <= 900:
+            raise TaskRejected("timeout must be between 5 and 900 seconds")
         if not MODEL_RX.fullmatch(model or "x"):
             raise TaskRejected("invalid model name")
         if provider != "none":

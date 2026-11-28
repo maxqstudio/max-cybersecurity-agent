@@ -205,6 +205,33 @@ jobs:
           path: ${{ runner.temp }}/shots
           retention-days: 30
 
+  publish-ui-screenshots:
+    name: Publish Windows UI screenshots for review
+    needs: desktop-ui-windows
+    # Same-repo runs only (never forks). Only this tiny job can write, and it only force-pushes
+    # the screenshot images to the review branch `ci-ui-screenshots`; it runs no repository code.
+    if: always() && needs.desktop-ui-windows.result != 'skipped' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: windows-ui-screenshots
+          path: shots
+      - name: Push screenshots to the ci-ui-screenshots branch
+        working-directory: shots
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.desktop-ui-windows.result }}
+        run: |
+          printf '# Windows UI screenshots\n\nCommit %s, UI job result: %s\n' "$GITHUB_SHA" "$RESULT" > README.md
+          git init -q -b ci-ui-screenshots
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Windows UI screenshots for $GITHUB_SHA"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:ci-ui-screenshots
+
   self-audit:
     name: Self-audit of this repository
     needs: lint

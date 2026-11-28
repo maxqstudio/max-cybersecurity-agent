@@ -16,7 +16,7 @@ pytestmark = pytest.mark.skipif(not (ENDPOINT and MODEL), reason="no live model 
 
 @pytest.fixture
 def live(service, vuln_project):
-    service.update_ai_settings({"provider": "ollama", "endpoint": ENDPOINT, "model": MODEL, "timeout_seconds": 300})
+    service.update_ai_settings({"provider": "ollama", "endpoint": ENDPOINT, "model": MODEL, "timeout_seconds": 900})
     tid = service.add_target(str(vuln_project), "shop-backend")["id"]
     return service, tid
 

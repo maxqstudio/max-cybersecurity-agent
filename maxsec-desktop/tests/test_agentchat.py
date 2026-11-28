@@ -258,3 +258,17 @@ def test_unreachable_model_reports_error(service):
 
 def test_clients_exist_for_both_protocols():
     assert issubclass(OllamaChat, ChatClient) and issubclass(OpenAIChat, ChatClient)
+
+
+def test_stream_timeout_becomes_a_clear_error(service):
+    enable_ai(service)
+
+    class Slow(ChatClient):
+        def stream(self, messages, tools):
+            yield "token", "Hal"
+            raise TimeoutError("timed out")
+
+    events = []
+    rec = AgentChat(service, lambda ai: Slow("http://127.0.0.1:1", "m", 5)).run("halo", None, events.append)
+    assert "timeout" in rec["error"]
+    assert [e["code"] for e in events if e["type"] == "error"] == ["model"]

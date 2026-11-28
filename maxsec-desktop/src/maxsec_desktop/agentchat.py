@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
 MAX_USER_CHARS = 2000
 MAX_TOOL_ROUNDS = 6
+NUM_CTX = 8192  # Ollama's default context (2048) is too small for the system prompt + tools + results
 MAX_TOOL_RESULT_CHARS = 3500
 MAX_HISTORY_TURNS = 12
 MAX_HISTORY_CHARS = 8000
@@ -314,7 +315,7 @@ class ChatClient:
 class OllamaChat(ChatClient):
     def stream(self, messages, tools):
         body = {"model": self.model, "messages": [_to_ollama(m) for m in messages], "stream": True,
-                "options": {"temperature": 0.2}}
+                "options": {"temperature": 0.2, "num_ctx": NUM_CTX}}
         if tools:
             body["tools"] = tools
         content, calls = [], []
@@ -551,11 +552,17 @@ class AgentChat:
 
 def yield_from(gen: Iterator[tuple[str, Any]], emit: Emit) -> dict[str, Any]:
     msg: dict[str, Any] = {"content": "", "tool_calls": []}
-    for kind, val in gen:
-        if kind == "token":
-            emit({"type": "token", "text": val})
-        elif kind == "message":
-            msg = val
+    try:
+        for kind, val in gen:
+            if kind == "token":
+                emit({"type": "token", "text": val})
+            elif kind == "message":
+                msg = val
+    except TimeoutError as exc:  # a read timeout while streaming (slow CPU, long prompt)
+        raise ChatError("the model stopped answering within the timeout: raise the timeout in the model "
+                        "settings or use a smaller model") from exc
+    except OSError as exc:  # connection reset mid-stream
+        raise ChatError(f"connection to the model was lost: {exc}") from exc
     return msg
 
 

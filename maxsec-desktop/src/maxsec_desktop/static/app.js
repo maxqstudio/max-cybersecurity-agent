@@ -274,7 +274,9 @@
   }
   function md(src) {
     const root = h("div", { class: "md" });
-    const lines = String(src || "").replace(/\r/g, "").split("\n");
+    // Small models sometimes emit HTML tags: map the harmless ones to markdown (still rendered as text).
+    const norm = String(src || "").replace(/<\/?(code|kbd)>/gi, "`").replace(/<\/?(b|strong)>/gi, "**").replace(/<br\s*\/?>/gi, "\n");
+    const lines = norm.replace(/\r/g, "").split("\n");
     let list = null; let para = [];
     const flush = () => { if (para.length) { root.append(h("p", null, inline(para.join(" ")))); para = []; } };
     for (let i = 0; i < lines.length; i++) {

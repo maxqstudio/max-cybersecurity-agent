@@ -19,6 +19,6 @@ Local-first, provider-neutral defensive security operations agent for authorized
 - [Security policy](SECURITY.md)
 - [Mandatory defensive-only harness](docs/DEFENSIVE_HARNESS.md)
 
-No production credentials, real incident evidence, or private configuration belong in this public repository. No offensive or general-purpose mode. Active testing is restricted to synthetic local fixtures; production monitoring is read-only. No provider restrictions may be bypassed.
+No production credentials, real incident evidence, or private configuration belong in this public repository. No offensive or general-purpose mode. Bounded defensive testing is restricted to approved isolated staging/emulators with synthetic fixtures, stopping at the first indication of a weakness; production monitoring is read-only. Focus: remediation and verified regression tests. No provider restrictions may be bypassed.
 
 License: pending owner approval (Apache-2.0 proposed). Third-party components retain their own terms.

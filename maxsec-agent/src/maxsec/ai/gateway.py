@@ -46,8 +46,14 @@ def _neutralise(text: str) -> str:
     return re.sub(r"(?i)</?\s*untrusted_evidence\s*>", "[tag removed]", text)
 
 
-def build_user_prompt(finding: Finding) -> str:
+MAX_CONTEXT_CHARS = 1500
+
+
+def build_user_prompt(finding: Finding, context: str | None = None) -> str:
     data = redact_obj(finding.to_dict())
+    if context:
+        # Prior local history snippets: bounded, redacted, and still untrusted data.
+        data["prior_history"] = redact_obj(context[:MAX_CONTEXT_CHARS])
     body = _neutralise(json.dumps(data, ensure_ascii=False, sort_keys=True))[:MAX_EVIDENCE_CHARS]
     return f"<untrusted_evidence>\n{body}\n</untrusted_evidence>"
 
@@ -85,7 +91,7 @@ class AIGateway:
         self.provider = provider
         self.policy = policy
 
-    def triage(self, finding: Finding) -> Triage:
+    def triage(self, finding: Finding, context: str | None = None) -> Triage:
         if self.provider is None:
             return Triage("unavailable", "none", detail="no AI provider configured")
         name = self.provider.name
@@ -95,7 +101,7 @@ class AIGateway:
             except PolicyViolation as exc:
                 return Triage("refused", name, detail=str(exc))
         try:
-            raw = self.provider.complete(SYSTEM_PROMPT, build_user_prompt(finding))
+            raw = self.provider.complete(SYSTEM_PROMPT, build_user_prompt(finding, context))
         except ProviderError as exc:
             return Triage("unavailable", name, detail=str(exc))
         parsed = parse_output(raw)

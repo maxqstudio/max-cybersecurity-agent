@@ -3,9 +3,9 @@ name: maxsec-agent CI
 on:
   push:
     branches: [main]
-    paths: ["maxsec-agent/**", ".github/workflows/maxsec-agent-ci.yml"]
+    paths: ["maxsec-agent/**", "maxsec-desktop/**", ".github/workflows/maxsec-agent-ci.yml"]
   pull_request:
-    paths: ["maxsec-agent/**", ".github/workflows/maxsec-agent-ci.yml"]
+    paths: ["maxsec-agent/**", "maxsec-desktop/**", ".github/workflows/maxsec-agent-ci.yml"]
   schedule:
     - cron: "17 3 * * 1" # weekly regression + self-audit
   workflow_dispatch:
@@ -37,6 +37,16 @@ jobs:
       - run: python -m pip install ruff==0.8.4
       - run: python -m ruff check .
       - run: python -m compileall -q src harness tests
+      - name: Lint desktop app (Python)
+        working-directory: maxsec-desktop
+        run: |
+          python -m ruff check .
+          python -m compileall -q src tests packaging
+      - name: Syntax-check desktop UI with the runner's preinstalled Node (no npm dependencies)
+        working-directory: maxsec-desktop/src/maxsec_desktop/static
+        run: |
+          node --check app.js
+          node --check i18n.js
 
   test:
     name: Test (${{ matrix.os }}, py${{ matrix.python }})
@@ -61,6 +71,12 @@ jobs:
         run: python -m pytest -ra --junitxml=harness-out/junit.xml
       - name: End-to-end harness
         run: python harness/run_harness.py --out harness-out
+      - name: Desktop app tests (Windows-only product; Linux/macOS use the CLI)
+        if: runner.os == 'Windows'
+        working-directory: maxsec-desktop
+        run: |
+          python -m pip install -e ".[dev]"
+          python -m pytest -ra --junitxml=../maxsec-agent/harness-out/junit-desktop.xml
       - name: Real host posture audit (evidence only, does not fail the build)
         if: always()
         run: python -m maxsec --state-dir harness-out/host-state --quiet host-audit --format md --out harness-out/host-audit.md --fail-on critical
@@ -73,6 +89,47 @@ jobs:
             maxsec-agent/harness-out/*.json
             maxsec-agent/harness-out/*.md
             maxsec-agent/harness-out/*.xml
+          retention-days: 14
+
+  desktop-installer:
+    name: Windows installer (build, install, smoke test, uninstall)
+    needs: lint
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: maxsec-desktop
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.12"
+      - name: Install (pinned build tool only)
+        run: python -m pip install ..\maxsec-agent ".[build]"
+      - name: Build MaxSec.exe + installer
+        run: ./packaging/windows/build.ps1 -SkipInstall
+      - name: Silent per-user install, smoke test installed app, uninstall
+        run: |
+          $setup = Get-ChildItem dist\installer\MaxSec-Setup-*.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exit $($p.ExitCode)" }
+          $app = Join-Path $env:LOCALAPPDATA "Programs\MaxSec"
+          if (-not (Test-Path "$app\MaxSec.exe")) { throw "MaxSec.exe not installed" }
+          $out = Join-Path $env:RUNNER_TEMP "installed-smoke.json"
+          $st = Join-Path $env:RUNNER_TEMP "installed-state"
+          $r = Start-Process "$app\MaxSec.exe" -ArgumentList "--state-dir","`"$st`"","--smoke-test","`"$out`"" -Wait -PassThru
+          Get-Content $out
+          if ($r.ExitCode -ne 0) { throw "installed app smoke test failed" }
+          $u = Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          Start-Sleep -Seconds 3
+          if (Test-Path "$app\MaxSec.exe") { throw "uninstall left MaxSec.exe behind" }
+      - uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: maxsec-windows-installer
+          path: maxsec-desktop/dist/installer/*.exe
           retention-days: 14
 
   self-audit:

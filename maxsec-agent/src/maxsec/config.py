@@ -43,6 +43,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "fim": {"paths": []},
     "cloudflare": {"token_env": "CLOUDFLARE_API_TOKEN", "fixture": None},
     "alerts": {"min_severity": "high", "console": True, "jsonl": True},
+    "history": {
+        # Local session history (SQLite + FTS5) in the state dir. Only bounded, redacted
+        # snippets are ever given to the (local) AI as context.
+        "enabled": True,
+        "retention_days": 365,
+        "ai_context": True,
+        "ai_context_chars": 1200,
+        # Optional semantic recall. Off by default; endpoint must be loopback.
+        "embeddings": {"enabled": False, "provider": "ollama", "endpoint": "http://127.0.0.1:11434",
+                       "model": "nomic-embed-text", "timeout_seconds": 15},
+    },
     "fail_on": "high",
     "audit_retention_rows": 200000,
 }

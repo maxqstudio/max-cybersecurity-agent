@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MaxSec Desktop</title>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <img src="logo.svg" alt="" width="30" height="30">
+      <div>
+        <div class="brand-name">MaxSec</div>
+        <div class="brand-sub" data-i18n="brand_sub">Defensive agent</div>
+      </div>
+    </div>
+    <nav id="nav" class="nav"></nav>
+    <div class="sidebar-foot">
+      <div id="health-pill" class="health-pill"><span class="dot"></span><span class="txt">…</span></div>
+      <div class="foot-row">
+        <button id="lang-toggle" class="ghost small" type="button">EN</button>
+        <span id="version" class="muted small"></span>
+      </div>
+    </div>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <div>
+        <h1 id="page-title">MaxSec</h1>
+        <div id="page-sub" class="muted"></div>
+      </div>
+      <div class="top-actions">
+        <span id="chip-monitor" class="chip"></span>
+        <span id="chip-job" class="chip hidden"></span>
+        <button id="estop" class="danger" type="button"></button>
+      </div>
+    </header>
+    <section id="view" class="view"></section>
+  </main>
+</div>
+<div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+<aside id="drawer" class="drawer hidden" aria-hidden="true"></aside>
+<div id="toasts" class="toasts"></div>
+<div id="locked" class="locked hidden">
+  <div class="locked-card">
+    <img src="logo.svg" alt="" width="48" height="48">
+    <h2 data-i18n="locked_title">Session expired</h2>
+    <p data-i18n="locked_body">Open MaxSec again from the Start menu.</p>
+  </div>
+</div>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -30,6 +30,13 @@
   "fim": { "paths": [] },
   "cloudflare": { "token_env": "CLOUDFLARE_API_TOKEN", "fixture": null },
   "alerts": { "min_severity": "high", "console": true, "jsonl": true },
+  "history": {
+    "enabled": true,
+    "retention_days": 365,
+    "ai_context": true,
+    "ai_context_chars": 1200,
+    "embeddings": { "enabled": false, "provider": "ollama", "endpoint": "http://127.0.0.1:11434", "model": "nomic-embed-text", "timeout_seconds": 15 }
+  },
   "fail_on": "high",
   "audit_retention_rows": 200000
 }

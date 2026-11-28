@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "maxsec-agent"
+version = "0.1.0"
+description = "Local-first, read-only defensive security agent for authorized assets (Windows, Linux, macOS)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Pending owner approval (Apache-2.0 proposed)" }
+# Runtime intentionally has zero third-party dependencies (smaller supply-chain surface).
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest==8.3.4", "ruff==0.8.4"]
+
+[project.scripts]
+maxsec = "maxsec.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 130
+target-version = "py310"
+src = ["src", "tests", "harness"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "S", "UP", "I"]
+ignore = [
+  "S603",  # subprocess without shell: we use a fixed allowlisted registry, shell=False
+  "S607",  # partial executable path: resolved via shutil.which against the registry
+  "S104",  # we *detect* 0.0.0.0 listeners; the agent never binds sockets
+  "S105", "S107",  # false positives on status enums / env-var *names*
+  "UP038",  # isinstance tuples are fine (rule deprecated upstream)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106", "S108"]
+"harness/*" = ["S101", "S105", "S106", "S108"]

@@ -1,0 +1,28 @@
+# systemd *user* unit (Linux). Install:
+#   mkdir -p ~/.config/systemd/user && cp maxsec.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now maxsec
+#   loginctl enable-linger "$USER"   # keep running after logout
+[Unit]
+Description=MAX Security Agent (read-only defensive monitoring)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/maxsec --config %h/.config/maxsec/config.json daemon
+Restart=on-failure
+RestartSec=30
+# Hardening: the agent only reads approved scope and writes its own state dir.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/state/maxsec
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryMax=512M
+
+[Install]
+WantedBy=default.target

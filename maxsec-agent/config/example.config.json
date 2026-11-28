@@ -1,0 +1,35 @@
+{
+  "comment": "Copy to a private location (NOT into this repo) and edit. Relative paths resolve against this file. Secrets never go here: tokens are read from environment variables named below.",
+  "scope": {
+    "paths": ["../.."],
+    "cloudflare_zones": [],
+    "cloudflare_accounts": [],
+    "firebase_projects": [],
+    "github_repos": []
+  },
+  "ai": {
+    "provider": "none",
+    "endpoint": "http://127.0.0.1:11434",
+    "model": "llama3.1:8b",
+    "allow_cloud": false,
+    "timeout_seconds": 60,
+    "api_key_env": null
+  },
+  "schedule": {
+    "tick_seconds": 30,
+    "tasks": {
+      "host_audit": 60,
+      "secrets": 360,
+      "workflows": 360,
+      "firebase_rules": 360,
+      "deps": 720,
+      "fim": 30,
+      "cloudflare": 30
+    }
+  },
+  "fim": { "paths": [] },
+  "cloudflare": { "token_env": "CLOUDFLARE_API_TOKEN", "fixture": null },
+  "alerts": { "min_severity": "high", "console": true, "jsonl": true },
+  "fail_on": "high",
+  "audit_retention_rows": 200000
+}

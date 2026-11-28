@@ -6,6 +6,9 @@ assets that you own or are authorized to audit. It runs on **Windows, Linux and 
 
 > 🇮🇩 **Panduan lengkap Bahasa Indonesia: [README.id.md](README.id.md)**
 
+> 🖥️ **Windows users:** there is a desktop app with an agent-style chat, a dashboard and an installer. See
+> [`../maxsec-desktop/README.md`](../maxsec-desktop/README.md). It uses this same agent and the same data.
+
 > **Status:** prototype (v0.1.0). Not independently audited and not production ready. It never changes the systems it
 > watches. It observes them, records evidence, reports and alerts. The binding product scope is
 > [`../docs/DEFENSIVE_HARNESS.md`](../docs/DEFENSIVE_HARNESS.md). See [Scope and harness contract](#scope-and-harness-contract)
@@ -237,6 +240,28 @@ audit log.
 `verify` re-computes the SHA-256 hash chain of the audit log. Any edited or deleted row is detected (exit code `2`).
 `tail` prints the latest entries.
 
+### `maxsec history list|search|show|context|stats`
+Local session history, shared with the [desktop app](../maxsec-desktop/README.md) and the scheduler. Every stored
+CLI run (`host-audit`, `scan`, `fim check`, `cloudflare`) is appended to a daily `cli-YYYY-MM-DD` session, scheduler
+results go to `scheduler-YYYY-MM-DD`, and desktop chats get their own sessions. Text is redacted before it is stored.
+
+| Command | What it shows |
+|---|---|
+| `maxsec history list [-n 20]` | Recent sessions: id, last update, channel (`cli`, `scheduler`, `desktop`), message count, title and automatic summary |
+| `maxsec history search <query> [-n 20]` | Keyword search across all messages (SQLite FTS5 with BM25 ranking, or `LIKE` if FTS5 is unavailable) |
+| `maxsec history show <session-id>` | Every message of one session (exit code `2` for an unknown id) |
+| `maxsec history context <query>` | Preview of the bounded snippet block the local AI would receive as context for that query |
+| `maxsec history stats` | Number of sessions, messages and embeddings, FTS5 and semantic availability, file size, retention |
+
+```bash
+maxsec history list
+maxsec history search scan
+maxsec history show cli-2026-11-28
+maxsec history context "workflow injection"
+```
+
+If `history.enabled` is `false`, these commands exit with code `2` and the message `history is disabled in the config`.
+
 ---
 
 ## Configuration
@@ -277,6 +302,16 @@ your copy **outside the repository**, because it describes your assets.
   "fim": { "paths": [] },                       // folders under file-integrity monitoring (must be in scope)
   "cloudflare": { "token_env": "CLOUDFLARE_API_TOKEN", "fixture": null },
   "alerts": { "min_severity": "high", "console": true, "jsonl": true },
+  "history": {
+    "enabled": true,                            // keep local session history (history.db)
+    "retention_days": 365,                      // older sessions are pruned automatically
+    "ai_context": true,                         // give the local AI a few relevant past snippets
+    "ai_context_chars": 1200,                   // hard cap on that context, in characters
+    "embeddings": {                             // optional semantic recall, off by default
+      "enabled": false, "provider": "ollama", "endpoint": "http://127.0.0.1:11434",
+      "model": "nomic-embed-text", "timeout_seconds": 15
+    }
+  },
   "fail_on": "high",                            // default --fail-on
   "audit_retention_rows": 200000                // bounded audit trail
 }
@@ -291,6 +326,20 @@ Rules:
 - **Secrets never go in the config.** Only the *name* of an environment variable goes there.
 - Use forward slashes (`C:/...`) or escaped backslashes (`C:\\...`) for Windows paths in JSON.
 
+#### `history` block
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Store session history in `history.db` in the state directory. `false` turns off recording and the `history` command. |
+| `retention_days` | `365` | Sessions older than this are deleted on each scheduler tick |
+| `ai_context` | `true` | When AI triage is on, pass the most relevant redacted history snippets to the model |
+| `ai_context_chars` | `1200` | Maximum characters of history context per triage call. Whole conversations are never sent. |
+| `embeddings.enabled` | `false` | Turn on semantic search with a local embedding model |
+| `embeddings.provider` | `ollama` | Only `ollama` is supported |
+| `embeddings.endpoint` | `http://127.0.0.1:11434` | Must be a loopback address, otherwise it is refused |
+| `embeddings.model` | `nomic-embed-text` | Run `ollama pull nomic-embed-text` first |
+| `embeddings.timeout_seconds` | `15` | If the embedder is slow or down, keyword search keeps working |
+
 ### State directory
 
 | OS | Default |
@@ -304,6 +353,7 @@ Override it with `--state-dir` or `MAXSEC_STATE_DIR`. It contains:
 | File | Contents |
 |---|---|
 | `maxsec.db` (+ `-wal`, `-shm`) | SQLite database: findings, coverage, audit log, jobs, heartbeats, AI triage |
+| `history.db` | Session history: CLI runs, scheduler results, desktop chats, optional embeddings (redacted) |
 | `alerts.jsonl` | One JSON line per alert (redacted) |
 | `fim/*.json` | Baselines created by the daemon's `fim` task |
 | `EMERGENCY_STOP` | Present while the emergency stop is active |
@@ -537,6 +587,10 @@ short triage note (summary, priority p1 to p4, confidence), stored next to the f
 | llama.cpp server, LM Studio, vLLM (local) | `"provider": "openai_compatible", "endpoint": "http://127.0.0.1:8080", "model": "..."` |
 | Cloud OpenAI-compatible API | Requires `"allow_cloud": true`, an `https` endpoint, and `"api_key_env": "NAME_OF_ENV_VAR"` |
 
+If `history.ai_context` is on, the prompt also carries up to `history.ai_context_chars` characters of the most relevant
+redacted history snippets, inside the same untrusted-evidence block. `maxsec history context <query>` shows exactly what
+that block would contain.
+
 Enforced guarantees:
 
 - Only loopback endpoints are allowed unless `allow_cloud` is `true`.
@@ -613,7 +667,7 @@ third-party accounts, and no writes or deployments.
 
 ```bash
 python -m pip install -e ".[dev]"
-python -m pytest                          # 88 unit, cross-platform parser and adversarial tests
+python -m pytest                          # 103 unit, cross-platform parser and adversarial tests
 python harness/run_harness.py             # 13 end-to-end scenarios against the real CLI
 python harness/run_harness.py -k scope    # run matching scenarios only
 python -m ruff check .                    # lint
@@ -685,7 +739,7 @@ Current status against it:
 | Tamper-evident audit, emergency stop, degraded status, no silent fail-open | ✅ |
 | Model has no tools or credentials, strict output schema, AI cannot authorize | ✅ for the triage gateway |
 | External inference disabled by default | ✅ `allow_cloud: false` |
-| **Closed typed task catalog (MONITOR, STATIC_AUDIT, ...) and operation-ID broker** | ⏳ Not yet. Today the CLI commands and scheduled tasks are a fixed set, but they are not yet modelled as the typed catalog. |
+| **Closed typed task catalog (MONITOR, STATIC_AUDIT, ...) and operation-ID broker** | 🟡 Partial. The [desktop app](../maxsec-desktop/README.md) routes every chat message to a closed task set with strict parameter schemas and refuses everything else. The CLI and scheduler are a fixed command set, but not yet modelled as the full typed catalog with an operation-ID broker. |
 | **Separate inference worker process / sandboxed scanners** | ⏳ Not yet. AI runs in-process (local loopback only). |
 | Skill registry, quarantine and pinning | ⏳ Not yet (`skills.lock` stays empty) |
 | Bounded defensive validation with stop-on-finding latch | ⏳ Not implemented. No active testing capability exists at all. |
@@ -697,12 +751,12 @@ live Cloudflare collector and AI triage as **experimental** and keep `ai.provide
 
 ## Roadmap
 
-- **Desktop app (GUI).** A desktop mode with a clean dashboard (overview, findings, coverage, schedule, emergency stop)
-  is being designed in a separate track.
+- ✅ **Windows desktop app.** Shipped in [`../maxsec-desktop`](../maxsec-desktop/README.md). It is Windows-only for now;
+  Linux and macOS use the CLI.
 - Typed task catalog and operation broker, per DEFENSIVE_HARNESS.md.
 - Live Firebase and Google Cloud collectors (IAM, audit logs, App Check) and emulator rule tests.
 - GitHub API collectors (branch protection, secret scanning alerts, Dependabot).
-- Desktop notifications and opt-in SMTP/Telegram alerts with redacted payloads.
+- System notifications and opt-in SMTP/Telegram alerts with redacted payloads.
 - Skill registry with quarantine, pinning and sandbox.
 - Signed releases, SBOM, 24/72/168-hour endurance runs.
 

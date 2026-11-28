@@ -6,6 +6,10 @@ cukup dengan Python 3.10 ke atas, tanpa library tambahan.
 
 > Dokumentasi teknis lengkap dalam bahasa Inggris (arsitektur, semua rule, model keamanan) ada di [README.md](README.md).
 
+> 🖥️ **Pengguna Windows:** ada aplikasi desktop dengan chat ala agent, dashboard, dan installer. Tidak perlu Python
+> maupun admin. Panduannya ada di [`../maxsec-desktop/README.md`](../maxsec-desktop/README.md). Aplikasi itu memakai
+> agent dan data yang sama dengan CLI ini.
+
 > **Status:** prototipe v0.1.0, belum diaudit independen. Agent **tidak pernah mengubah** sistem yang dipantau. Ia hanya
 > mengamati, mencatat bukti, membuat laporan, dan memberi alert.
 
@@ -157,6 +161,25 @@ findings: 1 (high=1) | checks: pass=3, fail=1, unverified=1
 | `maxsec resume` | Batalkan emergency stop |
 | `maxsec audit verify` | Cek apakah audit log pernah dimanipulasi |
 | `maxsec audit tail -n 50` | Lihat 50 catatan audit terakhir |
+| `maxsec history list` | Daftar sesi terakhir (CLI, scheduler, chat desktop) beserta ringkasannya |
+| `maxsec history search <kata>` | Cari kata di seluruh riwayat |
+| `maxsec history show <id-sesi>` | Tampilkan semua pesan dalam satu sesi |
+| `maxsec history context <kata>` | Lihat potongan riwayat yang akan diberikan ke AI lokal |
+| `maxsec history stats` | Statistik riwayat: jumlah sesi, pesan, ukuran file |
+
+### Riwayat (history)
+
+Setiap hasil `host-audit`, `scan`, `fim check`, dan `cloudflare` yang disimpan otomatis dicatat ke sesi harian
+`cli-YYYY-MM-DD`. Hasil scheduler masuk ke `scheduler-YYYY-MM-DD`, dan chat di aplikasi desktop mendapat sesinya sendiri.
+Semuanya tersimpan di `history.db` di komputer kamu, dan secret sudah disensor sebelum disimpan.
+
+```powershell
+maxsec history list
+maxsec history search scan
+maxsec history show cli-2026-11-28
+```
+
+Kalau `history.enabled` diisi `false` di config, perintah `history` akan menolak dengan exit code `2`.
 
 Opsi tambahan untuk `host-audit`, `scan`, `fim check`, dan `cloudflare`:
 
@@ -210,6 +233,7 @@ Contoh isi config untuk Windows:
                "deps": 720, "fim": 30, "cloudflare": 30 }
   },
   "alerts": { "min_severity": "high", "console": true, "jsonl": true },
+  "history": { "enabled": true, "retention_days": 365, "ai_context": true, "ai_context_chars": 1200 },
   "ai": { "provider": "none" }
 }
 ```
@@ -226,6 +250,11 @@ Penjelasan:
 | `alerts.min_severity` | Level minimal temuan yang memicu alert |
 | `ai.provider` | `none` (default), `ollama`, atau `openai_compatible` |
 | `fail_on` | Default untuk `--fail-on` |
+| `history.enabled` | Simpan riwayat sesi (default `true`) |
+| `history.retention_days` | Sesi yang lebih tua dari ini dihapus otomatis (default 365 hari) |
+| `history.ai_context` | Beri AI lokal beberapa potongan riwayat yang relevan (default `true`) |
+| `history.ai_context_chars` | Batas maksimal potongan riwayat untuk AI, dalam karakter (default 1200). Percakapan utuh tidak pernah dikirim. |
+| `history.embeddings.enabled` | Pencarian semantik dengan model embedding lokal Ollama (default `false`). Endpoint wajib loopback. Jalankan `ollama pull nomic-embed-text` dulu. |
 
 Catatan:
 
@@ -416,6 +445,7 @@ Isinya:
 | File | Isi |
 |---|---|
 | `maxsec.db` | Database temuan, coverage, audit log, antrian tugas, heartbeat |
+| `history.db` | Riwayat sesi: hasil CLI, scheduler, dan chat desktop. Secret sudah disensor. |
 | `alerts.jsonl` | Semua alert, satu baris per alert. Secret sudah disensor. |
 | `fim\` | Baseline integritas file yang dibuat oleh daemon |
 | `EMERGENCY_STOP` | File ini ada selama emergency stop aktif |
@@ -429,7 +459,7 @@ nol, hentikan daemon lalu hapus folder ini.
 
 ```powershell
 python -m pip install -e ".[dev]"
-python -m pytest                       # 88 test (unit, lintas-OS, adversarial)
+python -m pytest                       # 103 test (unit, lintas-OS, adversarial)
 python harness\run_harness.py          # 13 skenario end-to-end
 python -m ruff check .                 # lint
 ```
@@ -479,13 +509,14 @@ Agent ini **sengaja tidak** melakukan hal-hal berikut: hacking ofensif, brute fo
 login otomatis ke akun pihak ketiga, scan port komputer lain, atau mengubah dan men-deploy apa pun. Aturan ini mengikuti
 kontrak [DEFENSIVE_HARNESS.md](../docs/DEFENSIVE_HARNESS.md).
 
-Yang belum dibuat:
+Sudah tersedia: **aplikasi desktop untuk Windows** di [`../maxsec-desktop`](../maxsec-desktop/README.md). Untuk saat
+ini aplikasi itu hanya untuk Windows; di Linux dan macOS tetap pakai CLI.
 
-- **Mode desktop (GUI)**: aplikasi desktop dengan dashboard yang rapi (overview, temuan, coverage, jadwal, tombol
-  emergency stop). Sedang dikerjakan terpisah.
-- Katalog tugas bertipe dan broker operasi, sesuai DEFENSIVE_HARNESS.md. Sampai ini selesai, anggap collector
+Yang belum dibuat:
+- Katalog tugas bertipe dan broker operasi yang lengkap, sesuai DEFENSIVE_HARNESS.md. Aplikasi desktop sudah memakai
+  daftar tugas tertutup untuk chat-nya, tetapi CLI dan scheduler belum. Sampai ini selesai, anggap collector
   Cloudflare live dan AI triage masih **eksperimental**.
 - Collector Firebase dan Google Cloud live (IAM, audit log, App Check) serta tes rules di emulator.
 - Collector GitHub API (branch protection, secret scanning, Dependabot).
-- Notifikasi desktop, email, dan Telegram.
+- Notifikasi sistem, email, dan Telegram.
 - Rilis bertanda tangan, SBOM, dan uji ketahanan 24, 72, dan 168 jam.

@@ -31,8 +31,10 @@ def test_every_collector_subprocess_is_hidden(tmp_path, config_for, monkeypatch)
     monkeypatch.setattr(subprocess, "run", fake_run)
     runner = SafeRunner(PolicyEngine(config_for(tmp_path)), which=lambda exe: exe)
     from maxsec.commands import COMMANDS
+    from maxsec.policy import current_platform
 
-    name = next(n for n, s in COMMANDS.items() if not any(a.startswith("{") for a in s.args))
+    name = next(n for n, s in COMMANDS.items()
+                if current_platform() in s.platforms and not any(a.startswith("{") for a in s.args))
     runner.run(name)
     assert seen, "runner did not start a process"
     if sys.platform == "win32":

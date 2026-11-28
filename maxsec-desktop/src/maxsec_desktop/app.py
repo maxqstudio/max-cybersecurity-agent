@@ -59,6 +59,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--state-dir", help="state directory (default: same as the maxsec CLI)")
     p.add_argument("--port", type=int, default=0, help="loopback port (default: random)")
     p.add_argument("--no-window", action="store_true", help="only start the server and print the URL")
+    p.add_argument("--url-file", help="with --no-window: also write the URL (with token) to this file")
     p.add_argument("--browser", action="store_true", help="open in the default browser instead of an app window")
     p.add_argument("--smoke-test", metavar="OUT_JSON",
                    help="start, call the local API once, write the result to OUT_JSON and exit (installer/CI check)")
@@ -109,6 +110,8 @@ def main(argv: list[str] | None = None) -> int:
             return smoke_test(srv, args.smoke_test)
         if args.no_window:
             print(srv.url, flush=True)
+            if args.url_file:  # a windowed build has no stdout: CI reads the URL from here
+                Path(args.url_file).write_text(srv.url, encoding="utf-8")
             while True:
                 time.sleep(3600)
         edge = None if args.browser else find_edge()

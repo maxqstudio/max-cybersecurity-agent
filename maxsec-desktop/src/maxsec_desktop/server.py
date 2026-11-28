@@ -7,7 +7,9 @@ Hardening (tested in tests/test_server.py):
 - Host header must be the exact loopback origin (blocks DNS rebinding); a foreign Origin
   is rejected (blocks CSRF from other local sites); POST bodies must be small JSON objects.
 - Strict CSP, no CORS headers, no-store caching; static files come from a fixed allowlist.
-- The chat endpoint only routes to the closed intent set in ``intents.py``.
+- ``/api/chat`` routes to the closed intent set in ``intents.py`` (no model). ``/api/agent/chat``
+  streams the scoped LLM agent (``agentchat.py``): screened before inference, tools only from
+  the closed catalog, egress through the policy engine.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from urllib.parse import parse_qs, urlsplit
 from maxsec.policy import PolicyViolation
 
 from maxsec_desktop import intents
+from maxsec_desktop.agentchat import AgentChat, ChatError
 from maxsec_desktop.service import CATALOG, SCAN_KINDS, DesktopService, TaskRejected
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -52,6 +55,10 @@ POST_SCHEMAS: dict[str, set[str]] = {
     "/api/targets/remove": {"id"},
     "/api/history/new": set(),
     "/api/history/delete": {"session_id"},
+    "/api/ai": {"provider", "endpoint", "model", "timeout_seconds", "allow_cloud", "api_key", "clear_key", "history"},
+    "/api/ai/test": set(),
+    "/api/triage": {"fingerprint"},
+    "/api/agent/chat": {"text", "session_id"},
 }
 
 
@@ -93,10 +100,14 @@ class Handler(BaseHTTPRequestHandler):
         return  # no request logging (URLs may carry query text)
 
     # -- plumbing ----------------------------------------------------------
-    def _headers(self, status: int, ctype: str, length: int) -> None:
+    def _headers(self, status: int, ctype: str, length: int | None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(length))
+        if length is None:
+            self.send_header("Connection", "close")  # streamed body ends when the connection closes
+            self.close_connection = True
+        else:
+            self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -226,6 +237,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, svc.verify_audit())
         if path == "/api/system":
             return self._json(200, svc.system())
+        if path == "/api/ai":
+            return self._json(200, svc.ai_settings())
         if path == "/api/history":
             return self._json(200, {"sessions": svc.history_sessions(), "stats": svc.history_stats()})
         m = re.fullmatch(r"/api/history/([A-Za-z0-9\-]{1,40})", path)
@@ -262,11 +275,47 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/targets/remove":
             svc.remove_target(str(body.get("id")))
             return self._json(200, {"ok": True})
+        if path == "/api/ai":
+            return self._json(200, svc.update_ai_settings(body))
+        if path == "/api/ai/test":
+            return self._json(200, svc.ai_test())
+        if path == "/api/triage":
+            return self._json(200, svc.ai_triage(str(body.get("fingerprint"))))
+        if path == "/api/agent/chat":
+            return self._agent_chat(svc, body)
         if path == "/api/history/new":
             return self._json(201, {"session_id": svc.history_new()})
         if path == "/api/history/delete":
             return self._json(200, {"ok": svc.history_delete(str(body.get("session_id")))})
         raise ApiError(HTTPStatus.NOT_FOUND, "not found")
+
+
+    def _agent_chat(self, svc: DesktopService, body: dict[str, Any]) -> None:
+        agent = getattr(self.server, "agent_chat", None) or AgentChat(svc)
+        if not agent.available():
+            raise ApiError(HTTPStatus.CONFLICT, "ai_off")
+        if not isinstance(body.get("text"), str) or not body["text"].strip():
+            raise ApiError(HTTPStatus.BAD_REQUEST, "text must be a non-empty string")
+        self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8", None)
+        alive = [True]
+
+        def emit(ev: dict[str, Any]) -> None:
+            if not alive[0]:
+                return  # the window went away: finish the turn (history, audit) silently
+            try:
+                self.wfile.write((json.dumps(ev, ensure_ascii=False, default=str) + "\n").encode("utf-8"))
+                self.wfile.flush()
+            except OSError:
+                alive[0] = False
+
+        try:
+            agent.run(body["text"], body.get("session_id"), emit)
+        except (ChatError, TaskRejected, PolicyViolation, ValueError) as exc:
+            emit({"type": "error", "code": "rejected", "message": str(exc)})
+            emit({"type": "done"})
+        except Exception as exc:  # noqa: BLE001 - headers are already sent: report in-band
+            emit({"type": "error", "code": "internal", "message": f"internal error: {type(exc).__name__}"})
+            emit({"type": "done"})
 
 
 def chat(svc: DesktopService, text: Any, session_id: Any = None) -> dict[str, Any]:

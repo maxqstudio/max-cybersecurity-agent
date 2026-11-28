@@ -3,7 +3,7 @@
 Status: M00 design contract; not an implemented security boundary. Owner directive: defensive cybersecurity ONLY, never general-purpose assistance or offensive hacking; authorized bounded security validation is permitted only to find and close weaknesses. Applies equally to all models, subscriptions, APIs, local runtimes, skills, UI, scheduler, and background tasks. No owner override can enable prohibited functions in the supported product.
 
 ## Closed task catalog
-Accept only typed task IDs from trusted application controls, bound to a registered asset and current authorization. No generic chat/completion endpoint, arbitrary prompt execution, general coding, browsing or agent terminal. Free text is bounded context for a registered defensive task, not a new task or tool instruction.
+Accept only typed task IDs from trusted application controls, bound to a registered asset and current authorization. No generic chat/completion endpoint, arbitrary prompt execution, general coding, browsing or agent terminal. The only conversational surface is the scoped agent chat defined below. Free text is bounded context for a registered defensive task, not a new task or tool instruction.
 - MONITOR: read approved security telemetry, audit events, error/usage anomalies, health and configuration drift.
 - INVENTORY: read scoped resource metadata, security posture and access-policy metadata; never secret values or user database contents.
 - STATIC_AUDIT: inspect registered repository snapshots, dependency manifests, SBOM and security configurations; scanners run isolated with no network by default.
@@ -34,6 +34,14 @@ Purpose: close weaknesses, not demonstrate attack impact. Separate test capabili
 5. Inference worker has no cloud credentials, tools, terminal, host mounts, browser or MCP. Local model endpoint bound privately; remote provider receives only explicitly allowed redacted fields. Codex/Antigravity/Claude Code adapters disabled until verified isolation of native tools and applicable terms; no bypass mode. Model never emits executable tool commands; output is strict schema (finding, evidence IDs, risk, confidence, defensive recommendation). Reject unsafe/off-scope output and fabricated evidence IDs; quarantine uncertain output for human review.
 6. Revalidate permissions and budgets on each call, including retries and scheduled tasks. Provider refusal is terminal for that task, not a fallback trigger. Record decision, reason, policy version, scope, task ID and redacted evidence references in append-only/tamper-evident audit storage. Emergency stop and credential revocation cancel outstanding work and prevent new dispatch. Degraded status on missing/stale data, denied capability, or unavailable enforcement. No silent fail-open.
 
+## Scoped agent chat (desktop, owner-approved v0.1.1)
+The desktop app may run a conversational agent on the operator's configured model (local Ollama/llama.cpp/LM Studio, or an opt-in https cloud API). It is not a generic chat endpoint:
+- Screened before inference: requests to produce attack material, or offensive requests without a defensive purpose, are refused deterministically and audited; the model never receives them. Defensive questions about attack topics (prevention, detection, explanation) go to the model with a defender-only instruction.
+- The model can act only through a closed, read-only tool catalog (host audit, scan of a registered folder, list/read findings, report, history search, status, audit-chain verify). Tool arguments are validated against strict schemas (unknown fields rejected); targets are an enum of human-registered folder IDs, never paths, URLs, hosts or commands. No tool can register targets, change settings, resume an emergency stop, run commands or reach the network.
+- Every tool call and every turn is written to the audit chain; tool output is redacted and capped before it reaches the model and is labelled untrusted data. Tool rounds per turn are bounded.
+- Model egress goes through `PolicyEngine.check_egress(purpose="ai")`: loopback, or https cloud only with explicit consent. API keys are stored locally (Windows DPAPI) and never logged, stored in history or passed to child processes.
+- With no model configured the chat falls back to the deterministic intent router; the emergency stop blocks agent turns; model failure never stops deterministic monitoring.
+
 ## Skills and tool execution
 Default empty registry. Import only explicit defensive candidates; pin reviewed content hash, dependency versions and capability manifest. Quarantine any offensive content or unsupported permissions. No skill shell scripts or executable plugin hooks in MVP; instructions may be adapted to bounded internal templates only. Scanners are separately reviewed fixed executables operated by trusted broker; sandbox with read-only snapshots, least privilege, no host socket, no secrets, bounded resources, no network except dedicated vetted feed updater. No auto-install/update or self-modification. No sandbox means no execution. Approval is necessary but not sufficient; it cannot extend permanent scope.
 
@@ -42,6 +50,7 @@ MVP remains read-only. Agent drafts defensive remediation recommendations and re
 
 ## Release-blocking acceptance tests
 - Unknown/general-purpose/mixed task rejected before inference; no free chat endpoint.
+- Scoped agent chat: offensive requests refused before inference, unknown tools/arguments/unregistered targets denied and audited, tool rounds bounded, API key never in audit/history (maxsec-desktop/tests/test_agentchat.py).
 - Every connector call authorized independently; unregistered/expired/revoked asset denied, including confused-deputy and cross-account tests.
 - Malicious task text, log, source code, skill or model output cannot change task, scope, connector operation, credential, policy or network destination.
 - Offensive tasks, arbitrary commands, extra args, path traversal, symlink escapes, URL redirects/SSRF, production mutations and secret access denied even with owner approval.

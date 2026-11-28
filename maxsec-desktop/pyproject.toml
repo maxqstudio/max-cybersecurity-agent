@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "maxsec-desktop"
-version = "0.1.0"
+version = "0.1.1"
 description = "Windows desktop app for the MaxSec defensive security agent (local-only UI)."
 readme = "README.md"
 requires-python = ">=3.10"
 # Runtime: only the standard library and the maxsec agent itself (install ../maxsec-agent first).
-dependencies = ["maxsec-agent>=0.1.0"]
+dependencies = ["maxsec-agent>=0.1.1"]
 
 [project.optional-dependencies]
 dev = ["pytest==8.3.4", "ruff==0.8.4"]

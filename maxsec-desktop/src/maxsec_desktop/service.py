@@ -13,6 +13,7 @@ import hashlib
 import json
 import platform
 import queue
+import re
 import shutil
 import sys
 import threading
@@ -20,6 +21,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from maxsec import __version__ as agent_version
 from maxsec.agent import Agent
@@ -27,14 +29,25 @@ from maxsec.collectors import deps, firebase_rules, host, secrets, workflows
 from maxsec.commands import KNOWN_TOOLS
 from maxsec.config import default_state_dir, load_config
 from maxsec.history import History
-from maxsec.models import CheckResult, CheckStatus, CollectorReport, Severity, utcnow
-from maxsec.policy import PolicyViolation, current_platform
+from maxsec.models import CheckResult, CheckStatus, CollectorReport, Finding, Severity, utcnow
+from maxsec.policy import PolicyViolation, current_platform, is_loopback_host
 from maxsec.redact import redact_obj
 from maxsec.report import RENDERERS, summary
 
-from maxsec_desktop import __version__
+from maxsec_desktop import __version__, secretstore
+from maxsec_desktop.secretstore import SecretStore
 
 TARGETS_FILE = "desktop-targets.json"
+SETTINGS_FILE = "desktop-settings.json"
+AI_KEYS = ("provider", "endpoint", "model", "timeout_seconds", "allow_cloud")
+MODEL_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/@\-]{0,127}")
+AI_PRESETS = [
+    {"id": "off", "provider": "none", "endpoint": "", "model": ""},
+    {"id": "ollama", "provider": "ollama", "endpoint": "http://127.0.0.1:11434", "model": "llama3.1:8b"},
+    {"id": "llamacpp", "provider": "openai_compatible", "endpoint": "http://127.0.0.1:8080", "model": "local"},
+    {"id": "lmstudio", "provider": "openai_compatible", "endpoint": "http://127.0.0.1:1234", "model": "local-model"},
+    {"id": "cloud", "provider": "openai_compatible", "endpoint": "https://api.openai.com", "model": "gpt-4o-mini"},
+]
 SCAN_KINDS = ("secrets", "workflows", "firebase", "deps", "all")
 MAX_JOBS_KEPT = 200
 MAX_TARGETS = 64
@@ -72,17 +85,25 @@ class Job:
     result: dict[str, Any] | None = None
     error: str | None = None
     session_id: str | None = None
+    via: str = "ui"  # ui | chat | agent (an LLM tool call)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id, "task": self.task, "params": self.params, "state": self.state,
             "created_at": self.created_at, "started_at": self.started_at, "finished_at": self.finished_at,
-            "result": self.result, "error": self.error,
+            "result": self.result, "error": self.error, "via": self.via,
         }
 
 
 def _target_id(path: str) -> str:
     return "t-" + hashlib.sha256(path.encode("utf-8")).hexdigest()[:10]
+
+
+def _is_loopback_url(url: str) -> bool:
+    try:
+        return is_loopback_host(urlsplit(url).hostname)
+    except ValueError:
+        return False
 
 
 def _is_drive_or_fs_root(p: Path) -> bool:
@@ -93,10 +114,12 @@ class DesktopService:
     def __init__(self, config_path: str | None = None, state_dir: str | Path | None = None,
                  agent_factory=None, autostart_worker: bool = True) -> None:
         self.config_path = config_path
-        self.base_config = load_config(config_path)
-        self.base_config["alerts"]["console"] = False  # windowed app: no console
+        self.file_config = load_config(config_path)
         self.state_dir = Path(state_dir or default_state_dir())
         self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.secrets = SecretStore(self.state_dir)
+        self.base_config: dict[str, Any] = {}
+        self._apply_settings()
         self._agent_factory = agent_factory or (lambda cfg, sd: Agent(cfg, sd))
         self._jobs: dict[str, Job] = {}
         self._order: list[str] = []
@@ -122,6 +145,163 @@ class DesktopService:
     def _audit(self, action: str, target: str, decision: str, detail: str = "") -> None:
         with self._agent() as a:
             a.store.audit("operator", action, target, decision, detail)
+
+    # -- AI / model settings (human-edited, stored locally) ----------------
+    @property
+    def _settings_path(self) -> Path:
+        return self.state_dir / SETTINGS_FILE
+
+    def _load_settings(self) -> dict[str, Any]:
+        try:
+            data = json.loads(self._settings_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _apply_settings(self) -> None:
+        """Effective config = config file (or defaults) + settings saved from the desktop UI."""
+        cfg = copy.deepcopy(self.file_config)
+        cfg["alerts"]["console"] = False  # windowed app: no console
+        saved = self._load_settings()
+        if isinstance(saved.get("ai"), dict):
+            cfg["ai"].update({k: v for k, v in saved["ai"].items() if k in AI_KEYS})
+        if isinstance(saved.get("history"), dict):
+            h = saved["history"]
+            for k in ("ai_context", "ai_context_chars"):
+                if k in h:
+                    cfg["history"][k] = h[k]
+            if isinstance(h.get("embeddings"), dict):
+                cfg["history"]["embeddings"].update(
+                    {k: v for k, v in h["embeddings"].items() if k in ("enabled", "model")})
+        has_key = self.secrets.export_to_process()
+        cfg["ai"]["api_key_env"] = secretstore.ENV_NAME if (has_key and cfg["ai"]["provider"] == "openai_compatible") \
+            else self.file_config["ai"].get("api_key_env")
+        self.base_config = cfg
+
+    def ai_settings(self) -> dict[str, Any]:
+        ai, hist = self.base_config["ai"], self.base_config["history"]
+        return {
+            "provider": ai["provider"], "endpoint": ai["endpoint"], "model": ai["model"],
+            "timeout_seconds": ai["timeout_seconds"], "allow_cloud": bool(ai["allow_cloud"]),
+            "api_key_set": self.secrets.has_key(), "key_storage": self.secrets.scheme,
+            "is_local": _is_loopback_url(ai["endpoint"]),
+            "history": {"ai_context": bool(hist.get("ai_context", True)),
+                        "ai_context_chars": int(hist.get("ai_context_chars", 1200)),
+                        "embeddings": {"enabled": bool(hist["embeddings"].get("enabled")),
+                                       "model": hist["embeddings"].get("model", "nomic-embed-text")}},
+            "presets": AI_PRESETS,
+        }
+
+    def update_ai_settings(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Validate and persist AI settings. Fail closed: nothing is saved if any field is invalid."""
+        allowed = {"provider", "endpoint", "model", "timeout_seconds", "allow_cloud", "api_key", "clear_key", "history"}
+        unknown = set(body) - allowed
+        if unknown:
+            raise TaskRejected(f"unknown setting(s): {sorted(unknown)}")
+        cur = self.ai_settings()
+        provider = body.get("provider", cur["provider"])
+        if provider not in ("none", "ollama", "openai_compatible"):
+            raise TaskRejected("provider must be none, ollama or openai_compatible")
+        endpoint = str(body.get("endpoint", cur["endpoint"])).strip().rstrip("/")
+        model = str(body.get("model", cur["model"])).strip()
+        allow_cloud = body.get("allow_cloud", cur["allow_cloud"])
+        timeout = body.get("timeout_seconds", cur["timeout_seconds"])
+        if not isinstance(allow_cloud, bool):
+            raise TaskRejected("allow_cloud must be true or false")
+        if not isinstance(timeout, (int, float)) or not 5 <= float(timeout) <= 300:
+            raise TaskRejected("timeout must be between 5 and 300 seconds")
+        if not MODEL_RX.fullmatch(model or "x"):
+            raise TaskRejected("invalid model name")
+        if provider != "none":
+            parts = urlsplit(endpoint)
+            if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password \
+                    or parts.query or parts.fragment:
+                raise TaskRejected("endpoint must be a plain http(s) URL without credentials")
+            if not _is_loopback_url(endpoint):
+                if provider == "ollama":
+                    raise TaskRejected("Ollama must run on this computer (127.0.0.1 / localhost)")
+                if not allow_cloud:
+                    raise TaskRejected("a non-local endpoint needs explicit consent (allow cloud AI)")
+                if parts.scheme != "https":
+                    raise TaskRejected("cloud AI requires https")
+        hist_in = body.get("history", {})
+        if not isinstance(hist_in, dict) or set(hist_in) - {"ai_context", "ai_context_chars", "embeddings"}:
+            raise TaskRejected("invalid history settings")
+        hist = cur["history"]
+        if "ai_context" in hist_in:
+            if not isinstance(hist_in["ai_context"], bool):
+                raise TaskRejected("ai_context must be true or false")
+            hist["ai_context"] = hist_in["ai_context"]
+        if "ai_context_chars" in hist_in:
+            n = hist_in["ai_context_chars"]
+            if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= 4000:
+                raise TaskRejected("ai_context_chars must be 0..4000")
+            hist["ai_context_chars"] = n
+        if "embeddings" in hist_in:
+            emb = hist_in["embeddings"]
+            if not isinstance(emb, dict) or set(emb) - {"enabled", "model"}:
+                raise TaskRejected("invalid embeddings settings")
+            if "enabled" in emb:
+                if not isinstance(emb["enabled"], bool):
+                    raise TaskRejected("embeddings.enabled must be true or false")
+                hist["embeddings"]["enabled"] = emb["enabled"]
+            if "model" in emb:
+                if not MODEL_RX.fullmatch(str(emb["model"])):
+                    raise TaskRejected("invalid embedding model name")
+                hist["embeddings"]["model"] = str(emb["model"])
+        key = body.get("api_key")
+        if key is not None and not isinstance(key, str):
+            raise TaskRejected("api_key must be a string")
+        if key:
+            try:
+                self.secrets.save(key)
+            except ValueError as exc:
+                raise TaskRejected(str(exc)) from exc
+        if body.get("clear_key") is True:
+            self.secrets.clear()
+        doc = {"ai": {"provider": provider, "endpoint": endpoint, "model": model,
+                      "timeout_seconds": float(timeout), "allow_cloud": allow_cloud},
+               "history": hist}
+        tmp = self._settings_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+        tmp.replace(self._settings_path)
+        self._apply_settings()
+        where = "local" if _is_loopback_url(endpoint) else "cloud"
+        key_state = "set" if self.secrets.has_key() else "none"
+        self._audit("ai_settings", provider, "allow",
+                    f"{where} endpoint {urlsplit(endpoint).hostname}, model {model}, key {key_state}")
+        return self.ai_settings()
+
+    def ai_test(self) -> dict[str, Any]:
+        """Send one fixed synthetic finding through the policy-mediated triage gateway."""
+        probe = Finding("TEST000", "Connection test (synthetic finding)", Severity.LOW, "desktop", "maxsec-desktop",
+                        description="Synthetic finding used only to test the AI connection.",
+                        remediation="No action needed.")
+        started = time.time()
+        with self._agent() as a:
+            if a.ai.provider is None:
+                return {"status": "unavailable", "detail": "AI is turned off", "ms": 0}
+            t = a.ai.triage(probe)
+            a.store.audit("operator", "ai_test", t.provider, "allow" if t.status == "ok" else "deny", t.status)
+        return {"status": t.status, "provider": t.provider, "detail": t.detail, "summary": t.summary,
+                "ms": int((time.time() - started) * 1000)}
+
+    def ai_triage(self, fingerprint: str) -> dict[str, Any]:
+        """INCIDENT_TRIAGE on one stored finding: redacted evidence + bounded local history context."""
+        f = self.finding(fingerprint)
+        if f is None:
+            raise TaskRejected("finding not found")
+        if self.stopped():
+            raise TaskRejected("emergency stop is active: resume the agent first")
+        finding = Finding.from_dict(f)
+        with self._agent() as a:
+            if a.ai.provider is None:
+                raise TaskRejected("AI is turned off: choose a model in the settings panel")
+            t = a.ai.triage(finding, context=a.ai_context(f"{finding.rule_id} {finding.title}"))
+            a.store.add_triage(finding.fingerprint(), t.provider, t.status, t.summary, t.confidence)
+        return redact_obj({"status": t.status, "provider": t.provider, "summary": t.summary, "priority": t.priority,
+                           "confidence": t.confidence, "false_positive_likely": t.false_positive_likely,
+                           "detail": t.detail})
 
     # -- targets (human-registered scope) ---------------------------------
     @property
@@ -223,14 +403,14 @@ class DesktopService:
             clean[key] = val
         return clean
 
-    def submit(self, task: Any, params: Any = None, session_id: str | None = None) -> dict[str, Any]:
+    def submit(self, task: Any, params: Any = None, session_id: str | None = None, via: str = "ui") -> dict[str, Any]:
         clean = self.validate(task, params)
         if self.stopped():
             self._audit("task_submit", str(task), "deny", "emergency stop active")
             raise TaskRejected("emergency stop is active: resume the agent first")
         with self._lock:
             self._seq += 1
-            job = Job(f"j{int(time.time())}-{self._seq}", task, clean, session_id=session_id)
+            job = Job(f"j{int(time.time())}-{self._seq}", task, clean, session_id=session_id, via=via)
             self._jobs[job.id] = job
             self._order.append(job.id)
             while len(self._order) > MAX_JOBS_KEPT:
@@ -283,7 +463,8 @@ class DesktopService:
 
     def _record_job(self, job: Job) -> None:
         sid = job.session_id
-        data: dict[str, Any] = {"task": job.task, "params": job.params, "state": job.state, "job_id": job.id}
+        data: dict[str, Any] = {"task": job.task, "params": job.params, "state": job.state, "job_id": job.id,
+                                "via": job.via}
         if job.result:
             data["summary"] = job.result.get("summary")
             data["ingest"] = job.result.get("ingest")
@@ -414,6 +595,7 @@ class DesktopService:
             "desktop_version": __version__, "agent_version": agent_version, "platform": current_platform(),
             "os": platform.platform(), "python": sys.version.split()[0], "state_dir": str(self.state_dir),
             "config": self.config_path, "ai_provider": self.base_config["ai"]["provider"],
+            "ai_model": self.base_config["ai"]["model"],
             "ai_cloud_allowed": self.base_config["ai"]["allow_cloud"],
             "tools": {t: bool(shutil.which(t)) for t in KNOWN_TOOLS},
             "cloudflare_zones": len(self.base_config["scope"]["cloudflare_zones"]),

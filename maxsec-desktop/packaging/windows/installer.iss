@@ -1,5 +1,5 @@
 ; Inno Setup script for MaxSec Desktop (Windows 10/11, x64).
-; Build: packaging\windows\build.ps1  (or: ISCC.exe /DAppVersion=0.1.0 packaging\windows\installer.iss)
+; Build: packaging\windows\build.ps1  (or: ISCC.exe /DAppVersion=0.1.1 packaging\windows\installer.iss)
 ; Per-user install by default: no admin rights needed, nothing runs as a service.
 
 #ifndef AppVersion

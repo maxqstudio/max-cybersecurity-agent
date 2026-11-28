@@ -4,7 +4,7 @@ All phases planned, owner acceptance required. No automatic merge or deployment.
 | Phase | Deliverable | Acceptance gate |
 |---|---|---|
 | M00 | PRD, threat model, policy and public repo hygiene | Owner review, no secrets |
-| M01 | Local core, durable queue, SQLite, scheduler, watchdog | Crash and degraded recovery |
+| M01 | Defensive-only policy reference monitor FIRST; local core, durable queue, SQLite, scheduler, watchdog | Closed task catalog, deny-default, negative tests, crash and degraded recovery |
 | M02 | Model gateway, Ollama, llama.cpp, API adapters | Offline and privacy tests, budget/refusal handling |
 | M02A | Official AI account-auth adapters: SIWC/Codex, Antigravity, Claude native integration feasibility | Current terms, isolation, login/revoke/expiry; unsupported stays disabled |
 | M03 | Skill registry and sandbox | Malicious skill quarantine, pinned provenance, permission denial |
@@ -13,8 +13,10 @@ All phases planned, owner acceptance required. No automatic merge or deployment.
 | M06 | GitHub/local scanners | Authorized assets, deduplication, evidence, no secret exposure |
 | M07 | Incident triage, evidence validation | False positive and missing data tests |
 | M08 | Dashboard and alerts | Authenticated loopback UI, alert delivery/degraded status |
-| M09 | Optional controlled response | Explicit owner approval; isolated write identity; dry-run and rollback |
+| M09 | Defensive remediation recommendations; protective writes deferred pending separate scope revision | No offensive actions; independent review before any protective write |
 | M10 | Security hardening | Adversarial tests, supply chain audit, independent review |
 | M11 | Release acceptance | 24/72/168h endurance, signed artifacts, SBOM, platform tests |
 
 CI: least-privilege read permissions; no production credentials, untrusted PR jobs isolated, pin action SHAs. Public release requires secret scan, dependency and license checks, disclosure process and verified artifacts. Initial license proposed Apache-2.0, owner decision pending. 
+
+[Defensive harness](DEFENSIVE_HARNESS.md) acceptance is a blocking prerequisite for enabling any connector/provider. No live active testing, generic assistant or model-owned tools; negative tests are mandatory in every milestone.

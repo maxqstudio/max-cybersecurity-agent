@@ -209,7 +209,8 @@ def _sshd_lines(ctx: HostContext, text: str, depth: int = 0) -> list[str]:
             break  # global section only
         if key == "include" and depth < 3:
             for pattern in line.split()[1:]:
-                pat = pattern if os.path.isabs(pattern) else "/etc/ssh/" + pattern
+                # sshd paths are POSIX even when this parser is exercised on Windows
+                pat = pattern if pattern.startswith("/") or os.path.isabs(pattern) else "/etc/ssh/" + pattern
                 for path in sorted(ctx.glob_files(pat)):
                     inc = ctx.read_file(path)
                     if inc:

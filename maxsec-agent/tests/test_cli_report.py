@@ -103,7 +103,9 @@ def test_strict_unverified_exit_3(tmp_path, capsys):
 
 def test_daemon_status_stop_resume_audit(tmp_path, capsys, clean_project):
     cfg = tmp_path / "c.json"
-    cfg.write_text(json.dumps({"scope": {"paths": [str(clean_project)]}, "alerts": {"console": False}}))
+    # host_audit off: it is covered by test_host and would only slow this CLI test (PowerShell on Windows)
+    cfg.write_text(json.dumps({"scope": {"paths": [str(clean_project)]}, "alerts": {"console": False},
+                               "schedule": {"tasks": {"host_audit": 0}}}))
     base = ["--config", str(cfg), "--state-dir", str(tmp_path / "st")]
     assert run(capsys, *base, "daemon", "--once")[0] == 0
     code, out, _ = run(capsys, *base, "status")
